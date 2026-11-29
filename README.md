@@ -20,7 +20,7 @@ ARM-VO is an efficient monocular visual odometry library for ground vehicles. Sc
 - Added Python bindings
 - Enabled x86 to simplify development
 - Added CI
-- Removed ROS node examples (will be added in a near future)
+- Added a ROS 2 example for publishing camera poses
 
 ## Build and install
 
@@ -72,7 +72,8 @@ The CLI reports FPS stats and accuracy (when ground truth is provided); see `--h
 
 ## How to use ARM-VO in your project?
 
-Check the [C++ example](examples/cpp) or [Python example](examples/python) to see how to use ARM-VO in your project.
+- [C++](examples/cpp) and [Python](examples/python) — estimate camera poses from image files.
+- [ROS 2](examples/ros2) — publish camera poses from a KITTI sequence or a live image topic.
 
 ## Uninstall
 
@@ -107,7 +108,7 @@ sudo ldconfig
 ├── cli/             Command-line tools for running ARM-VO
 ├── cmake/           CMake scripts
 ├── docs/            Documentation and README assets
-├── examples/        C++ and Python usage examples
+├── examples/        C++, Python, and ROS 2 examples
 ├── lib/             Core ARM-VO implementation and Python bindings
 ├── model/           BiseNetv2 model
 ├── tools/           Utilities for visualization, evaluation, etc.
@@ -139,6 +140,5 @@ ARM-VO is [MIT licensed](LICENSE). For academic use, please cite:
 
 ## TODOs
 - Increase test coverage
-- Add ROS examples
 - Add redundancy for scale estimation (e.g. object priors)
 - Support Bazel
