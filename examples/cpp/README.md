@@ -1,12 +1,14 @@
 # C++ example
 
-Read image files in order and print the camera rotation and position for each frame.
+The C++ example reads image files from a folder (in order) and prints the 6-DoF camera pose for each frame.
 
-First [build and install ARM-VO](../../README.md#build-and-install). Build and run the example from the repository root.
+To run it, first [build and install ARM-VO](../../README.md#build-and-install). Then build and run the example from the repository root.
 
 ```bash
-cmake -S examples/cpp -B build/example-cpp -DCMAKE_BUILD_TYPE=Release
-cmake --build build/example-cpp
+mkdir -p build/example-cpp && cd build/example-cpp
+cmake -DCMAKE_BUILD_TYPE=Release ../../examples/cpp
+make -j"$(nproc)"
+cd ../..
 ./build/example-cpp/my_app examples/cpp/config.yaml /path/to/sequences/00/image_2/*.png
 ```
 

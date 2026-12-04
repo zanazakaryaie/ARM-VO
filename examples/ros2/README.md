@@ -1,6 +1,6 @@
 # ROS 2 example
 
-The Python node publishes KITTI images on `/camera/image_raw`. The C++ node runs ARM-VO on those images and publishes camera poses on `/armvo/pose`.
+This is an example that shows how to run ARM-VO in ROS 2. The Python node publishes KITTI images on `/camera/image_raw`. The C++ node runs ARM-VO on those images and publishes camera poses on `/armvo/pose`.
 
 ## Build
 
@@ -11,7 +11,7 @@ source /opt/ros/humble/setup.bash
 sudo apt install python3-colcon-common-extensions ros-humble-cv-bridge ros-humble-ros2launch
 ```
 
-[Build and install ARM-VO](../../README.md#build-and-install). Build the example from the repository root.
+Then, [build and install ARM-VO](../../README.md#build-and-install). Finally, build the example from the repository root.
 
 ```bash
 mkdir -p build/ros2 && cd build/ros2
@@ -29,14 +29,14 @@ ros2 launch armvo_example kitti.launch.xml sequence:=/path/to/sequences/00
 
 The default calibration covers sequences 00–02. For another sequence, add `config:=/absolute/path/to/config.yaml` with the matching [KITTI config](../../cli/KITTI_configs/rectified). To play more slowly, add `playback_speed:=0.5`.
 
-In a second terminal, view the poses during playback.
+You can view the published poses in a second terminal:
 
 ```bash
 source /opt/ros/humble/setup.bash
 ros2 topic echo /armvo/pose
 ```
 
-Each `PoseStamped` carries the image timestamp. Position is in meters relative to the first tracked camera frame, with x pointing right, y down, and z forward. Press Ctrl+C to stop the launch.
+Each `PoseStamped` carries the image timestamp. Position is in meters relative to the first tracked camera frame, with x pointing right, y down, and z forward.
 
 ## Use your own camera
 

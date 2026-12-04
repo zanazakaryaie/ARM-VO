@@ -1,4 +1,6 @@
-FROM ubuntu:24.04 AS base
+FROM ros:humble-perception-jammy AS base-amd64
+FROM ubuntu:24.04 AS base-arm64
+FROM base-${TARGETARCH} AS base
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

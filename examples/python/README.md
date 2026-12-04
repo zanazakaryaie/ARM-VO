@@ -1,19 +1,21 @@
 # Python example
 
-Read image files in order and print the camera rotation and position for each frame.
+The python example reads image files from a folder (in order) and prints the 6-DoF camera pose for each frame.
 
-Install the [ARM-VO build dependencies](../../README.md#build-and-install) and the following Python dependencies.
+To run it, first install the [ARM-VO build dependencies](../../README.md#build-and-install) and the following Python dependencies.
 
 ```bash
 sudo apt install python3-dev pybind11-dev python3-numpy python3-opencv
 ```
 
-From the repository root, build the Python bindings and run the example.
+Then, from the repository root, build the Python bindings and run the example.
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_PYTHON_BINDINGS=ON
-cmake --build build --parallel
-PYTHONPATH="$PWD/build/python" python3 examples/python/example.py \
+mkdir -p build && cd build
+cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_PYTHON_BINDINGS=ON ..
+make -j"$(nproc)"
+cd ..
+PYTHONPATH="$PWD/build/python${PYTHONPATH:+:$PYTHONPATH}" python3 examples/python/example.py \
   examples/python/config.yaml /path/to/sequences/00/image_2/*.png
 ```
 

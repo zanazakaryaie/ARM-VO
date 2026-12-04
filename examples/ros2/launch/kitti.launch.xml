@@ -8,7 +8,7 @@
     <param name="reliable_images" value="true"/>
   </node>
   <node pkg="armvo_example" exec="kitti_image_publisher" output="screen">
-    <param name="sequence" value="$(var sequence)"/>
-    <param name="playback_speed" value="$(var playback_speed)"/>
+    <param name="sequence" value="$(var sequence)" type="str"/>
+    <param name="playback_speed" value="$(var playback_speed)" type="float"/>
   </node>
 </launch>
