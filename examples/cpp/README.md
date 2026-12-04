@@ -1,21 +1,17 @@
 # C++ example
 
-This example loads a sequence of images in order and prints the camera pose for each frame.
+The C++ example reads image files from a folder (in order) and prints the 6-DoF camera pose for each frame.
 
-## Build and run
-
-First, [build and install ARM-VO](../../README.md#build-and-install). Then, from the repository root:
+To run it, first [build and install ARM-VO](../../README.md#build-and-install). Then build and run the example from the repository root.
 
 ```bash
-cd examples/cpp
-mkdir build && cd build
-cmake -DCMAKE_BUILD_TYPE=Release ..
-make -j$(nproc)
-./my_app ../config.yaml /path/to/sequences/00/image_2/*.png
+mkdir -p build/example-cpp && cd build/example-cpp
+cmake -DCMAKE_BUILD_TYPE=Release ../../examples/cpp
+make -j"$(nproc)"
+cd ../..
+./build/example-cpp/my_app examples/cpp/config.yaml /path/to/sequences/00/image_2/*.png
 ```
 
-Pass frames in chronological order. The wildcard above works with KITTI's zero-padded filenames.
+The [sample config](config.yaml) covers KITTI sequences 00–02. For another sequence, use its [KITTI config](../../cli/KITTI_configs/rectified).
 
-## Configuration
-
-The included [config.yaml](config.yaml) uses calibration values for KITTI sequences 00–02 with rectified color images. Set the camera intrinsics, height (meters), frame rate, and distortion coefficients for your own camera. Keep `pixel_format: "bgr"` for this example because OpenCV loads color images in BGR order. For unrectified images, add `distortions: [k1, k2, p1, p2, k3]` under `Camera` using your calibration values. See the other [KITTI configurations](../../cli/KITTI_configs) for examples.
+For your own images, set the camera intrinsics, height in meters, and frame rate. Add distortion coefficients for unrectified images. Keep `pixel_format: "bgr"` and pass the files in time order.

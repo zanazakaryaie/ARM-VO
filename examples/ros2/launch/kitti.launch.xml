@@ -1,0 +1,14 @@
+<launch>
+  <arg name="sequence" description="KITTI sequence folder containing image_2 and times.txt"/>
+  <arg name="config" default="$(find-pkg-share armvo_example)/config/Seq00-02.yaml" description="ARM-VO calibration file"/>
+  <arg name="playback_speed" default="1.0" description="Use 0.5 for half speed"/>
+
+  <node pkg="armvo_example" exec="armvo_node" output="screen" on_exit="shutdown">
+    <param name="config" value="$(var config)"/>
+    <param name="reliable_images" value="true"/>
+  </node>
+  <node pkg="armvo_example" exec="kitti_image_publisher" output="screen">
+    <param name="sequence" value="$(var sequence)" type="str"/>
+    <param name="playback_speed" value="$(var playback_speed)" type="float"/>
+  </node>
+</launch>

@@ -118,6 +118,21 @@ jobs:
             --volume "$GITHUB_WORKSPACE:/workspace" \
             "$CI_IMAGE" ctest --test-dir build/_armvo --output-on-failure --no-tests=error
 
+      - name: Build ROS 2 Humble example
+        if: matrix.arch == 'x86_64'
+        run: |
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            "$CI_IMAGE" bash -ec '
+              DESTDIR=/tmp/armvo-install cmake --install build
+              cd /tmp
+              colcon build --paths /workspace/examples/ros2 \
+                --cmake-args -DCMAKE_PREFIX_PATH=/tmp/armvo-install/usr/local -DBUILD_TESTING=OFF
+              test -x install/armvo_example/lib/armvo_example/armvo_node
+            '
+
       - name: Publish dependency image
         if: steps.image.outputs.built == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
         run: docker push "$CI_IMAGE"

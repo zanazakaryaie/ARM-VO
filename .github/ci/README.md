@@ -5,5 +5,7 @@
 The hash covers the image recipe and dependency CMake files. Only successful
 master runs publish images; PRs can build missing images without publishing them.
 
-OpenCV, ncnn, and Catch2 are built through `3rd-party`. Ubuntu supplies the
-compiler, Python, NumPy, pybind11, Protobuf, and image/GUI development libraries.
+Both images build ncnn and Catch2 through `3rd-party`. The ARM64 image also
+builds OpenCV from source. The x86_64 image uses ROS 2 Humble on Ubuntu 22.04
+so ARM-VO and `cv_bridge` link to the same system OpenCV. The x86_64 job
+also compiles and links the ROS 2 example with colcon.
