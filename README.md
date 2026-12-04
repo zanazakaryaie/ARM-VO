@@ -20,7 +20,7 @@ ARM-VO is an efficient monocular visual odometry library for ground vehicles. Sc
 - Added Python bindings
 - Enabled x86 to simplify development
 - Added CI
-- Added a ROS 2 example for publishing camera poses
+- Updated the ROS 1 node to ROS 2
 
 ## Build and install
 
