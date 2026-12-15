@@ -23,6 +23,13 @@ target_include_directories(test_keypoint_tracker PRIVATE ${ARMVO_PRIVATE_TEST_IN
 target_link_libraries(test_keypoint_tracker PRIVATE Catch2::Catch2WithMain ArmVO opencv_imgproc)
 catch_discover_tests(test_keypoint_tracker)
 
+add_executable(test_pose_graph_optimizer test_pose_graph_optimizer.cpp)
+target_include_directories(test_pose_graph_optimizer PRIVATE ${ARMVO_PRIVATE_TEST_INCLUDE_DIR})
+target_link_libraries(test_pose_graph_optimizer PRIVATE Catch2::Catch2WithMain ArmVO)
+target_compile_definitions(test_pose_graph_optimizer PRIVATE
+    POSE_GRAPH_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/data/pose_graph_reference.json")
+catch_discover_tests(test_pose_graph_optimizer)
+
 add_executable(test_geometry test_geometry.cpp)
 target_include_directories(test_geometry PRIVATE ${ARMVO_PRIVATE_TEST_INCLUDE_DIR})
 target_link_libraries(test_geometry PRIVATE Catch2::Catch2WithMain ArmVO opencv_calib3d opencv_imgproc)
@@ -50,7 +57,7 @@ catch_discover_tests(test_semantic_segmentor)
 
 set_target_properties(
     test_load_config test_arm_vo test_keypoint_detector test_keypoint_sampler
-    test_keypoint_tracker test_geometry test_road_plane_scale_estimator
+    test_keypoint_tracker test_pose_graph_optimizer test_geometry test_road_plane_scale_estimator
     test_scale_fusion test_temporal_scale_filter test_semantic_segmentor
     PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 )
