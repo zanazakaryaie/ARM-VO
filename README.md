@@ -24,10 +24,13 @@ ARM-VO is an efficient monocular visual odometry library for ground vehicles. Sc
 
 ## Build and install
 
-ARM-VO requires C++17, CMake 3.20+, OpenCV 4.5.0+, and either ncnn or TensorRT 8.6.x (TensorRT is preferred if available). Note that you don't need to install all of the mentioned dependencies. ARM-VO will first check your system to find most of them. If not found, it'll start to fetch and build them (needs network obviously). So, all you need to do is to install build dependencies:
+ARM-VO requires C++17, CMake 3.20+, OpenCV 4.5.0+, GTSAM 4.2+, and either ncnn or TensorRT 8.6.x. CMake prefers TensorRT when available and can fetch and build OpenCV, GTSAM, and ncnn as needed. GTSAM 4.2 requires Boost 1.65 or newer. On Ubuntu, install the build prerequisites with
 
 ```bash
-sudo apt install build-essential git cmake pkg-config libprotobuf-dev protobuf-compiler
+sudo apt install build-essential git cmake pkg-config libprotobuf-dev protobuf-compiler \
+    libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev \
+    libboost-program-options-dev libboost-regex-dev libboost-serialization-dev \
+    libboost-system-dev libboost-thread-dev libboost-timer-dev
 ```
 
 Then build and install ARM-VO:
@@ -104,7 +107,7 @@ sudo ldconfig
 
 ```text
 .
-├── 3rd-party/       Dependency setup for OpenCV, ncnn, and Catch2
+├── 3rd-party/       Dependency setup for OpenCV, GTSAM, ncnn, and Catch2
 ├── cli/             Command-line tools for running ARM-VO
 ├── cmake/           CMake scripts
 ├── docs/            Documentation and README assets

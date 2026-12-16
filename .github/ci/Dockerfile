@@ -5,6 +5,9 @@ FROM base-${TARGETARCH} AS base
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         build-essential ca-certificates cmake git pkg-config \
+        libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev \
+        libboost-program-options-dev libboost-regex-dev libboost-serialization-dev \
+        libboost-system-dev libboost-thread-dev libboost-timer-dev \
         libprotobuf-dev protobuf-compiler \
         python3-dev python3-numpy pybind11-dev \
         libgtk-3-dev libjpeg-dev libpng-dev \

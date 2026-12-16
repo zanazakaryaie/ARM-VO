@@ -107,6 +107,7 @@ jobs:
             "$CI_IMAGE" bash -euc '
               mkdir -p build && cd build
               cmake -DCMAKE_BUILD_TYPE=Release -DINFERENCE_BACKEND=NCNN \
+                -DCMAKE_REQUIRE_FIND_PACKAGE_GTSAM=ON \
                 -DBUILD_TESTS=ON -DBUILD_PYTHON_BINDINGS=ON $SEGMENTATION_ARGS ..
               make -j"$(nproc)"
             '

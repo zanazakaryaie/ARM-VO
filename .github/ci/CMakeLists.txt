@@ -10,7 +10,7 @@ set(BUILD_TOOLS ON)
 set(INFERENCE_BACKEND NCNN)
 add_subdirectory("${ARMVO_SOURCE_DIR}/3rd-party" 3rd-party)
 
-set(source_dependencies ncnn catch2)
+set(source_dependencies ncnn catch2 gtsam)
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
     if(TARGET armvo_dep_opencv)
         message(FATAL_ERROR "Use the same system OpenCV as ROS cv_bridge in the x86 image.")
