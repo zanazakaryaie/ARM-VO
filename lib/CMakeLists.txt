@@ -39,6 +39,7 @@ target_link_libraries(ArmVO
     PUBLIC
         opencv_core
     PRIVATE
+        gtsam
         opencv_imgproc
         opencv_video
         opencv_features2d

@@ -2,7 +2,7 @@
 
 Both solvers consume the same float32 rotation matrices and translations.
 The fixture uses native GTSAM Pose3 between factors and a fixed first pose.
-Only regeneration needs Python or GTSAM.
+Only regeneration needs the Python bindings.
 """
 import json
 from pathlib import Path

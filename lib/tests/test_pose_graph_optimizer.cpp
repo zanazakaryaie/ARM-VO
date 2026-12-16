@@ -136,6 +136,6 @@ TEST_CASE("Pose graph agrees with GTSAM on a noisy 3D trajectory with weighted l
         const cv::Matx33d delta = cv::Matx33d(reference.rotation).t() * cv::Matx33d(optimized[i].rotation);
         maxRadians = std::max(maxRadians, cv::norm(cv::Affine3d(delta).rvec()));
     }
-    CHECK(maxMeters < 0.005);
-    CHECK(maxRadians < 0.002);
+    CHECK(maxMeters < 1e-5);
+    CHECK(maxRadians < 1e-5);
 }
