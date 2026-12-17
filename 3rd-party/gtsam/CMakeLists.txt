@@ -1,4 +1,5 @@
-find_package(GTSAM 4.2 QUIET CONFIG)
+set(version 4.3.0)
+find_package(GTSAM ${version} QUIET CONFIG)
 if(GTSAM_FOUND AND TARGET gtsam)
     set_property(TARGET gtsam PROPERTY IMPORTED_GLOBAL TRUE)
     message(STATUS "Using installed GTSAM ${GTSAM_VERSION}")
@@ -22,6 +23,8 @@ list(APPEND options
     -DGTSAM_CMAKE_CONFIGURATION_TYPES:STRING=Release
     -DBUILD_SHARED_LIBS:BOOL=OFF
     -DCMAKE_POSITION_INDEPENDENT_CODE:BOOL=ON
+    -DGTSAM_USE_BOOST_FEATURES:BOOL=OFF
+    -DGTSAM_ENABLE_BOOST_SERIALIZATION:BOOL=OFF
     -DGTSAM_BUILD_WITH_MARCH_NATIVE:BOOL=OFF
     -DGTSAM_BUILD_TESTS:BOOL=OFF
     -DGTSAM_INSTALL_CPPUNITLITE:BOOL=OFF
@@ -31,7 +34,9 @@ list(APPEND options
     -DGTSAM_BUILD_UNSTABLE:BOOL=OFF
     -DGTSAM_BUILD_PYTHON:BOOL=OFF
     -DGTSAM_INSTALL_MATLAB_TOOLBOX:BOOL=OFF
-    -DGTSAM_INSTALL_GEOGRAPHICLIB:BOOL=OFF
+    -DGTSAM_ENABLE_GEOGRAPHICLIB:BOOL=OFF
+    -DGTSAM_USE_SYSTEM_CCOLAMD:BOOL=OFF
+    -DCMAKE_DISABLE_FIND_PACKAGE_CHOLMOD:BOOL=ON
     -DGTSAM_SUPPORT_NESTED_DISSECTION:BOOL=OFF
     -DGTSAM_WITH_TBB:BOOL=OFF
     ${ARMVO_DEPENDENCY_INSTALL_ARGS}
@@ -42,15 +47,13 @@ if(arch MATCHES "^(arm|aarch64)" AND CMAKE_SIZEOF_VOID_P EQUAL 4)
     list(APPEND options "-DGTSAM_COMPILE_OPTIONS_PUBLIC_COMMON:STRING=-mfpu=neon")
 endif()
 
-set(version 4.2)
 set(repository https://github.com/borglab/gtsam.git)
-set(install_fix "${CMAKE_CURRENT_SOURCE_DIR}/RelativeInstallPaths.cmake")
-armvo_dependency_cache(gtsam "${version}" "${repository}" "${options}" "${install_fix}" root)
+armvo_dependency_cache(gtsam "${version}" "${repository}" "${options}" "" root)
 set(prefix "${root}/install${CMAKE_INSTALL_PREFIX}")
 set(package_dir "${prefix}/lib/cmake/GTSAM")
 set(ready "${root}/ready")
 set(required_files "${ready}" "${root}/build/cmake_install.cmake"
-    "${prefix}/lib/libgtsam.a" "${prefix}/include/gtsam/config.h"
+    "${prefix}/lib/libgtsam.a" "${prefix}/lib/libcephes-gtsam.a" "${prefix}/include/gtsam/config.h"
     "${package_dir}/GTSAMConfig.cmake" "${package_dir}/GTSAMConfigVersion.cmake"
     "${package_dir}/GTSAM-exports.cmake" "${package_dir}/GTSAM-exports-release.cmake")
 set(cached TRUE)
@@ -89,7 +92,6 @@ else()
         GIT_SHALLOW TRUE
         GIT_SUBMODULES ""
         UPDATE_COMMAND ""
-        PATCH_COMMAND "${CMAKE_COMMAND}" -P "${install_fix}"
         LIST_SEPARATOR "|"
         CMAKE_CACHE_ARGS ${options}
         BUILD_COMMAND ${build_command}

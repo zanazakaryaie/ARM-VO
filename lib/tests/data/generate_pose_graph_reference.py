@@ -1,4 +1,4 @@
-"""Regenerate pose_graph_reference.json with Python 3, numpy<2 and gtsam==4.2.
+"""Regenerate pose_graph_reference.json with Python 3.11, numpy<2 and gtsam==4.3.0.
 
 Both solvers consume the same float32 rotation matrices and translations.
 The fixture uses native GTSAM Pose3 between factors and a fixed first pose.
