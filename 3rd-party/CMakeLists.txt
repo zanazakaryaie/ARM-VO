@@ -46,6 +46,7 @@ set(ARMVO_DEPENDENCY_TARGETS "")
 set(ARMVO_DEPENDENCY_BUILDS "")
 
 add_subdirectory(opencv)
+add_subdirectory(gtsam)
 
 if(NOT ARMVO_USE_TENSORRT)
     add_subdirectory(ncnn)
