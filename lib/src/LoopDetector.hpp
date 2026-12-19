@@ -3,50 +3,45 @@
 #include "KeypointDetector.hpp"
 
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <vector>
 
 namespace armvo
 {
 
+/// @brief Zero-based observation indices of a geometrically verified loop.
 struct LoopMatch
 {
-    std::size_t frameIndex;
-    std::size_t matchedFrameIndex;
-    double similarity;
-    int inliers;
+    std::size_t frameIndex;        ///< Current frame.
+    std::size_t matchedFrameIndex; ///< Earlier frame matched to the current frame.
 };
 
+/// @brief Detects revisits using frame descriptor similarity and geometric verification of BRIEF matches.
 class LoopDetector
 {
 public:
+    /// @brief Creates a detector for a single frame sequence.
+    /// @param minSimilarity Minimum cosine similarity for geometric verification, in (0, 1].
+    /// @param minFrameGap Minimum separation between the two frame indices.
+    /// @throws std::invalid_argument If the similarity threshold is outside (0, 1] or the gap is less than one.
     explicit LoopDetector(double minSimilarity = 0.997, int minFrameGap = 100);
 
-    /// Provide a finite nonzero CV_32F descriptor row, a CV_8UC1 frame, and its FAST corners.
-    /// An empty descriptor skips this frame but still advances the zero-based frame index.
-    /// Verifies the highest-cosine eligible frame and reports the first match in a consecutive run.
-    /// History lasts until reset(). The detector retains descriptors and points, never raw images.
+    /// @brief Checks the current frame against the eligible past frame with the highest cosine similarity.
+    /// @param descriptor Finite, nonzero, fixed-length @c CV_32FC1 row. An empty row skips the frame
+    ///                   and advances the observation index.
+    /// @param gray Grayscale @c CV_8UC1 image. The first non-skipped frame sets the sequence resolution.
+    /// @param corners FAST keypoints detected in @p gray.
+    /// @return The first verified pair in a consecutive run of matches, otherwise @c std::nullopt.
+    /// @throws std::invalid_argument If a non-skipped observation has an invalid descriptor or image,
+    ///                               or if the frame resolution changes.
+    /// @note History stores descriptors and sampled coordinates. The caller can reuse the image buffer on return.
     std::optional<LoopMatch> observe(const cv::Mat& descriptor, const cv::Mat& gray,
                                      const std::vector<Keypoint>& corners);
-    void reset();
 
 private:
-    struct Frame
-    {
-        std::size_t index;
-        cv::Size size;
-        cv::Mat descriptor;
-        std::vector<cv::Point2f> points;
-        cv::Mat brief;
-    };
-
-    static int verify(const Frame& query, const Frame& candidate);
-
-    double mMinSimilarity;
-    std::size_t mMinFrameGap;
-    std::size_t mNextFrame = 0;
-    bool mWasMatching = false;
-    std::vector<Frame> mHistory;
+    class Impl;
+    std::shared_ptr<Impl> mImpl;
 };
 
 }

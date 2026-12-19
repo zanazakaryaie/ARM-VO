@@ -141,6 +141,7 @@ public:
 class KeypointSampler::Impl
 {
     std::mt19937 mRNG{42};
+    std::vector<std::vector<Keypoint>> mBuckets;
 
 public:
 
@@ -172,7 +173,7 @@ public:
         return sampledPoints;
     }
 
-    std::vector<cv::Point2f> run(const std::vector<Keypoint>& keypoints, NonOverlappingGrid& grid, const cv::Mat& staticMask, uint32_t maxNumPoints)
+    std::vector<cv::Point2f> run(const std::vector<Keypoint>& keypoints, const NonOverlappingGrid& grid, const cv::Mat* staticMask, uint32_t maxNumPoints)
     {
         const uint32_t numCells = grid.getNumCells();
         if (keypoints.empty() || numCells == 0 || maxNumPoints == 0)
@@ -180,7 +181,10 @@ public:
             return {};
         }
 
-        maxNumPoints = std::min(static_cast<uint32_t>(keypoints.size()), maxNumPoints);
+        if (staticMask)
+        {
+            maxNumPoints = std::min(static_cast<uint32_t>(keypoints.size()), maxNumPoints);
+        }
 
         const uint32_t numPointsPerCell = maxNumPoints / numCells;
         if (numPointsPerCell == 0)
@@ -189,29 +193,36 @@ public:
         }
 
         std::vector<cv::Point2f> sampledPoints;
-        sampledPoints.reserve(maxNumPoints);
+        sampledPoints.reserve(std::min<std::size_t>(maxNumPoints, keypoints.size()));
 
         constexpr float staticBoost = 2.f;
 
-        std::vector<std::vector<Keypoint>> buckets(numCells);
+        mBuckets.resize(numCells);
+        for (auto& bucket : mBuckets)
+        {
+            bucket.clear();
+        }
         for (const Keypoint& kpt : keypoints)
         {
             const uint32_t cellId = grid.findCellId(kpt);
-            const bool isStatic = staticMask.at<uchar>(static_cast<int>(kpt.y), static_cast<int>(kpt.x)) == 255;
+            const bool isStatic = staticMask && staticMask->at<uchar>(static_cast<int>(kpt.y), static_cast<int>(kpt.x)) == 255;
             const float modifiedScore = kpt.score + (isStatic ? staticBoost : 0.f);
-            buckets[cellId].emplace_back(kpt.x, kpt.y, modifiedScore);
+            mBuckets[cellId].emplace_back(kpt.x, kpt.y, modifiedScore);
         }
 
-        for (std::vector<Keypoint>& bucket : buckets)
+        for (std::vector<Keypoint>& bucket : mBuckets)
         {
-            auto strongEnd = sortStrongestKeypoints(bucket, numPointsPerCell);
+            auto strongEnd = sortStrongestKeypoints(bucket, numPointsPerCell, staticMask == nullptr);
             for (auto it = bucket.begin(); it != strongEnd; ++it)
             {
                 sampledPoints.emplace_back(it->x, it->y);
             }
         }
 
-        shufflePointsDeterministically(sampledPoints); // shuffle (in a determinstic way) to de-bias RANSAC/USAC
+        if (staticMask)
+        {
+            shufflePointsDeterministically(sampledPoints);
+        }
 
         return sampledPoints;
     }
@@ -227,14 +238,23 @@ private:
         }
     }
 
-    static std::vector<Keypoint>::iterator sortStrongestKeypoints(std::vector<Keypoint>& keypoints, std::size_t desiredNumberOfKeypoints)
+    static std::vector<Keypoint>::iterator sortStrongestKeypoints(std::vector<Keypoint>& keypoints, std::size_t desiredNumberOfKeypoints,
+                                                                  bool breakTiesByPosition = false)
     {
         if (keypoints.size() <= desiredNumberOfKeypoints)
         {
             return keypoints.end();
         }
         std::vector<Keypoint>::iterator nth = keypoints.begin() + desiredNumberOfKeypoints;
-        std::nth_element(keypoints.begin(), nth, keypoints.end(), [](const Keypoint& a, const Keypoint& b) {
+        std::nth_element(keypoints.begin(), nth, keypoints.end(), [breakTiesByPosition](const Keypoint& a, const Keypoint& b) {
+            if (breakTiesByPosition && a.score == b.score)
+            {
+                if (a.y == b.y)
+                {
+                    return a.x < b.x;
+                }
+                return a.y < b.y;
+            }
             return a.score > b.score;
         });
         return nth;
@@ -263,12 +283,12 @@ NonOverlappingGrid::NonOverlappingGrid(uint32_t height, uint32_t width, uint32_t
     mImpl = std::make_shared<Impl>(height, width, numRows, numCols);
 }
 
-uint32_t NonOverlappingGrid::getNumCells()
+uint32_t NonOverlappingGrid::getNumCells() const
 {
     return mImpl->getNumCells();
 }
 
-uint32_t NonOverlappingGrid::findCellId(const Keypoint& keypoint)
+uint32_t NonOverlappingGrid::findCellId(const Keypoint& keypoint) const
 {
     return mImpl->findCellId(keypoint);
 }
@@ -283,9 +303,14 @@ std::vector<cv::Point2f> KeypointSampler::run(const std::vector<Keypoint>& keypo
     return mImpl->run(keypoints, mask, maxNumPoints);
 }
 
+std::vector<cv::Point2f> KeypointSampler::run(const std::vector<Keypoint>& keypoints, const NonOverlappingGrid& grid, uint32_t maxNumPoints)
+{
+    return mImpl->run(keypoints, grid, nullptr, maxNumPoints);
+}
+
 std::vector<cv::Point2f> KeypointSampler::run(const std::vector<Keypoint>& keypoints, NonOverlappingGrid& grid, const cv::Mat& mask, uint32_t maxNumPoints)
 {
-    return mImpl->run(keypoints, grid, mask, maxNumPoints);
+    return mImpl->run(keypoints, grid, &mask, maxNumPoints);
 }
 
 }
