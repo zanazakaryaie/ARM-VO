@@ -10,6 +10,8 @@
 #include <numeric>
 #include <random>
 #include <stdexcept>
+#include <type_traits>
+#include <utility>
 
 namespace
 {
@@ -43,6 +45,24 @@ Scene makeScene(bool permute = false, cv::Point shift = {})
     }
     return scene;
 }
+}
+
+TEST_CASE("LoopDetector transfers its frame history on move")
+{
+    static_assert(!std::is_copy_constructible_v<armvo::LoopDetector>);
+    static_assert(!std::is_copy_assignable_v<armvo::LoopDetector>);
+
+    const Scene scene = makeScene();
+    armvo::LoopDetector original(0.99, 1);
+    REQUIRE_FALSE(original.observe(appearance, scene.image, scene.corners));
+
+    armvo::LoopDetector moved(std::move(original));
+    armvo::LoopDetector detector;
+    detector = std::move(moved);
+    const auto match = detector.observe(appearance, scene.image, scene.corners);
+    REQUIRE(match);
+    CHECK(match->frameIndex == 1);
+    CHECK(match->matchedFrameIndex == 0);
 }
 
 TEST_CASE("LoopDetector applies cosine and temporal gates before reporting a revisit")
@@ -117,6 +137,51 @@ TEST_CASE("LoopDetector rejects malformed descriptors without consuming frame in
     const auto match = detector.observe(appearance, scene.image, scene.corners);
     REQUIRE(match);
     CHECK(match->frameIndex == 1);
+}
+
+TEST_CASE("LoopDetector fixes descriptor length even when the first frame has too few corners")
+{
+    const Scene scene = makeScene();
+    armvo::LoopDetector detector(0.99, 1);
+    const cv::Mat invalid = cv::Mat::zeros(1, 3, CV_32F);
+    REQUIRE_THROWS_AS(detector.observe(invalid, scene.image, {}), std::invalid_argument);
+    REQUIRE_FALSE(detector.observe(appearance, scene.image, {}));
+
+    const cv::Mat wider = cv::Mat::ones(1, 3, CV_32F);
+    REQUIRE_THROWS_AS(detector.observe(wider, scene.image, scene.corners), std::invalid_argument);
+    REQUIRE_FALSE(detector.observe(appearance, scene.image, scene.corners));
+    const auto match = detector.observe(appearance, scene.image, scene.corners);
+    REQUIRE(match);
+    CHECK(match->frameIndex == 2);
+    CHECK(match->matchedFrameIndex == 1);
+}
+
+TEST_CASE("LoopDetector distinguishes an exact match from a nearly parallel descriptor")
+{
+    const Scene scene = makeScene();
+    const cv::Mat exact = (cv::Mat_<float>(1, 2) << 1, 0);
+    const cv::Mat near = (cv::Mat_<float>(1, 2) << 1, 0.00048828125f);
+
+    SECTION("the upper threshold rejects a near match even when geometry agrees")
+    {
+        armvo::LoopDetector detector(1.0, 1);
+        REQUIRE_FALSE(detector.observe(near, scene.image, scene.corners));
+        CHECK_FALSE(detector.observe(exact, scene.image, scene.corners));
+    }
+
+    SECTION("the default threshold selects the closer of two eligible candidates")
+    {
+        armvo::LoopDetector detector;
+        REQUIRE_FALSE(detector.observe(near, scene.image, scene.corners));
+        REQUIRE_FALSE(detector.observe(exact, scene.image, scene.corners));
+        for (int i = 2; i <= 100; ++i)
+        {
+            detector.observe({}, {}, {});
+        }
+        const auto match = detector.observe(exact, scene.image, scene.corners);
+        REQUIRE(match);
+        CHECK(match->matchedFrameIndex == 1);
+    }
 }
 
 TEST_CASE("LoopDetector accepts identical descriptors at the upper cosine threshold")

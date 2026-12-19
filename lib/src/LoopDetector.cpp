@@ -40,6 +40,7 @@ class LoopDetector::Impl
     std::vector<Frame> mHistory;
     std::optional<NonOverlappingGrid> mGrid;
     cv::Size mFrameSize;
+    int mDescriptorLength = 0;
     double mRansacTolerance = 0;
     KeypointSampler mSampler;
     BriefDescriptor mBriefDescriptor;
@@ -63,7 +64,7 @@ public:
         if (!descriptor.empty())
         {
             if (descriptor.rows != 1 || descriptor.type() != CV_32FC1 ||
-                (!mHistory.empty() && descriptor.cols != mHistory.front().descriptor.cols) ||
+                (mDescriptorLength != 0 && descriptor.cols != mDescriptorLength) ||
                 gray.dims != 2 || gray.type() != CV_8UC1 || gray.empty())
             {
                 throw std::invalid_argument("Expected a fixed-length float descriptor row and a grayscale frame");
@@ -78,6 +79,7 @@ public:
             {
                 mFrameSize = gray.size();
                 mGrid.emplace(gray.rows, gray.cols, gridRows, gridCols);
+                mDescriptorLength = descriptor.cols;
                 mRansacTolerance = std::max(3.0, 0.01 * gray.cols);
             }
             else if (gray.size() != mFrameSize)
@@ -95,23 +97,36 @@ public:
                 // A future revisit needs these descriptors after the camera buffer has been reused.
                 frame.brief = mBriefDescriptor.compute(gray, frame.points);
                 const Frame* best = nullptr;
-                double bestScore = mMinSimilarity;
+                constexpr double nearOne = 1.0 - std::numeric_limits<float>::epsilon();
+                const double minDot = std::min(mMinSimilarity, nearOne);
+                const double maxDistance = 1.0 - mMinSimilarity;
+                double bestDistance = maxDistance;
                 for (const auto& past : mHistory)
                 {
                     if (mNextFrame - past.index < mMinFrameGap)
                     {
                         break;
                     }
-                    double score = frame.descriptor.dot(past.descriptor);
-                    // Float normalization can put the dot product of identical vectors just below one.
-                    if (score >= 1.0 - std::numeric_limits<float>::epsilon())
+                    const double dot = frame.descriptor.dot(past.descriptor);
+                    if (dot < minDot)
                     {
-                        score = 1.0;
+                        continue;
                     }
-                    if (score >= mMinSimilarity && (!best || score > bestScore))
+                    // For unit vectors, half the squared distance equals 1 - cosine.
+                    // Subtracting the vectors first preserves small differences near a perfect match.
+                    double distance = 1.0 - dot;
+                    if (dot >= nearOne)
+                    {
+                        distance = 0.5 * cv::norm(frame.descriptor, past.descriptor, cv::NORM_L2SQR);
+                    }
+                    if (distance <= maxDistance && (!best || distance < bestDistance))
                     {
                         best = &past;
-                        bestScore = score;
+                        bestDistance = distance;
+                        if (bestDistance == 0.0)
+                        {
+                            break;
+                        }
                     }
                 }
                 if (best && verify(frame, *best))
