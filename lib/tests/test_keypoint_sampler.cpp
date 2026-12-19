@@ -123,6 +123,22 @@ TEST_CASE("KeypointSampler samples equally from ROIs and favors static keypoints
     CHECK(sortedLocations(sampled) == std::vector<Location>{{2, 1}, {3, 1}, {11, 1}, {12, 1}});
 }
 
+TEST_CASE("KeypointSampler samples by unweighted response with a fixed quota per cell")
+{
+    const armvo::NonOverlappingGrid grid(20, 20, 2, 2);
+    const std::vector<armvo::Keypoint> keypoints = {
+        {3, 2, -1}, {1, 2, -1}, {2, 1, -1}, {4, 3, -3}, {11, 1, 4},
+    };
+    armvo::KeypointSampler sampler;
+
+    // A budget of eight leaves two slots per cell even with fewer than eight inputs.
+    CHECK(sortedLocations(sampler.run(keypoints, grid, 8)) == std::vector<Location>{{1, 2}, {2, 1}, {11, 1}});
+    // Reused buckets must contain only the new frame's corners.
+    CHECK(sortedLocations(sampler.run({{13, 14, 1}}, grid, 8)) == std::vector<Location>{{13, 14}});
+    CHECK(sampler.run({}, grid, 8).empty());
+    CHECK(sampler.run(keypoints, grid, 3).empty());
+}
+
 TEST_CASE("KeypointSampler grid sampling uses signed response scores")
 {
     const std::vector<armvo::Keypoint> keypoints = {

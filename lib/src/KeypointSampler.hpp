@@ -12,20 +12,25 @@
 namespace armvo
 {
 
+/// @brief Partitions an image into non-overlapping cells numbered in row-major order.
 class NonOverlappingGrid
 {
 public:
 
-    /// @brief ctor
+    /// @brief Creates a grid covering the image.
     /// @param height Grid height in pixels
     /// @param width Grid width in pixels
     /// @param numRows Number of grid rows
     /// @param numCols Number of grid columns
     NonOverlappingGrid(uint32_t height, uint32_t width, uint32_t numRows, uint32_t numCols);
 
-    uint32_t getNumCells();
+    /// @brief Returns the total number of cells in the grid.
+    uint32_t getNumCells() const;
 
-    uint32_t findCellId(const Keypoint& kpt);
+    /// @brief Locates a keypoint in the grid.
+    /// @param kpt Keypoint inside the image bounds.
+    /// @return Zero-based index of the cell containing @p kpt.
+    uint32_t findCellId(const Keypoint& kpt) const;
 
 private:
     class Impl;
@@ -37,6 +42,7 @@ class KeypointSampler
 {
 public:
 
+    /// @brief Creates a sampler with a deterministic shuffle seed.
     KeypointSampler();
 
     /// @brief Samples points using a binary mask
@@ -48,8 +54,15 @@ public:
     /// @note The function returns fewer than @a numPoints when too few keypoints fall inside positive mask regions
     std::vector<cv::Point2f> run(const std::vector<Keypoint>& keypoints, const cv::Mat& mask, uint32_t numPoints);
 
+    /// @brief Selects the strongest keypoints in each cell by detector response.
+    /// @param keypoints Keypoints inside the grid, with finite response scores.
+    /// @param grid Non-overlapping image cells.
+    /// @param numPoints Total point budget divided equally among cells, rounding down.
+    /// @return Sampled point coordinates. Unused slots in sparse cells remain unfilled.
+    std::vector<cv::Point2f> run(const std::vector<Keypoint>& keypoints, const NonOverlappingGrid& grid, uint32_t numPoints);
+
     /// @brief Samples keypoints uniformly across an image grid
-    /// @details In each cell, points with higher response scores are kept. Static points get a score boost while dynamic points are penalized
+    /// @details Each cell keeps the strongest responses after adding a score bonus to static points.
     /// @param keypoints Detected keypoints from KeypointDetector
     /// @param grid Non-overlapping image cells
     /// @param staticMask Binary mask where static pixels are 255 and dynamic pixels are 0
