@@ -1,3 +1,5 @@
+find_package(Threads REQUIRED)
+
 file(GLOB TOOLS_SOURCES
      CONFIGURE_DEPENDS
      "src/*.cpp")
@@ -16,6 +18,7 @@ target_link_libraries(ArmVOtools
         ArmVO
         opencv_core
     PRIVATE
+        Threads::Threads
         opencv_imgproc
         opencv_highgui
         opencv_imgcodecs
