@@ -4,6 +4,9 @@
 #include <array>
 #include <cstdio>
 #include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include <opencv2/highgui.hpp>
@@ -14,11 +17,29 @@ namespace armvo::tools
 
 class Plotter::Impl
 {
+    struct Trajectories
+    {
+        std::vector<cv::Matx31f> estimated;
+        std::vector<cv::Matx31f> groundTruth;
+
+        Trajectories()
+        {
+            // Minimum number of frames in Kitti Odometry dataset is 271 (Seq. 04)
+            estimated.reserve(271);
+            groundTruth.reserve(271);
+        }
+    };
+
+    std::mutex mMutex;
+    cv::Mat mPendingFrame;
+    Trajectories mHistory;
+    bool mHistoryCorrected = false;
+
+    // Only the main thread accesses the rendering buffers and bounds.
     cv::Mat mFrame;
+    Trajectories mSnapshot;
     static constexpr uint16_t IMAGE_SIZE = 500;
     cv::Mat mPlottedTrajectory;
-    std::vector<cv::Matx31f> mEstimatedTrajectory;
-    std::vector<cv::Matx31f> mGroundTruthTrajectory;
     float mMinX = -0.5f;
     float mMinY = -0.5f;
     float mMaxX = 0.5f;
@@ -30,34 +51,84 @@ class Plotter::Impl
 public:
     Impl() : mPlottedTrajectory(IMAGE_SIZE, IMAGE_SIZE, CV_8UC3, cv::Scalar(0))
     {
-        // Minimum number of frames in Kitti Odometry dataset is 271 (Seq. 04)
-        mEstimatedTrajectory.reserve(271);
-        mGroundTruthTrajectory.reserve(271);
     }
 
-    void update(const cv::Mat& frame, const armvo::Pose& pose)
+    void update(const cv::Mat& frame, const armvo::Pose& pose, const armvo::Pose* gt = nullptr)
     {
-        frame.copyTo(mFrame);
-        mEstimatedTrajectory.push_back(pose.translation);
-        updateRange(pose.translation);
+        std::scoped_lock lock(mMutex);
+        frame.copyTo(mPendingFrame);
+        mHistory.estimated.push_back(pose.translation);
+        if (gt)
+        {
+            mHistory.groundTruth.push_back(gt->translation);
+        }
     }
 
-    void update(const cv::Mat& frame, const armvo::Pose& pose, const armvo::Pose& gt)
+    void updateHistory(const std::vector<armvo::Pose>& poses, std::size_t firstFrameIndex)
     {
-        frame.copyTo(mFrame);
-        mEstimatedTrajectory.emplace_back(pose.translation);
-        updateRange(pose.translation);
-        mGroundTruthTrajectory.emplace_back(gt.translation);
-        updateRange(gt.translation);
+        if (poses.empty())
+        {
+            return;
+        }
+        std::scoped_lock lock(mMutex);
+        const std::size_t count = mHistory.estimated.size();
+        if (firstFrameIndex > count || poses.size() > count - firstFrameIndex)
+        {
+            throw std::out_of_range("Pose correction exceeds the estimated trajectory");
+        }
+        for (std::size_t i = 0; i < poses.size(); ++i)
+        {
+            mHistory.estimated[firstFrameIndex + i] = poses[i].translation;
+        }
+        mHistoryCorrected = true;
+    }
+
+    void refreshSnapshot()
+    {
+        std::size_t estimatedStart = mSnapshot.estimated.size();
+        std::size_t groundTruthStart = mSnapshot.groundTruth.size();
+        {
+            std::scoped_lock lock(mMutex);
+            const bool newFrame = estimatedStart < mHistory.estimated.size();
+            if (mHistoryCorrected)
+            {
+                mSnapshot.estimated = mHistory.estimated;
+                mMinX = mMinY = -0.5f;
+                mMaxX = mMaxY = 0.5f;
+                estimatedStart = groundTruthStart = 0;
+                mHistoryCorrected = false;
+            }
+            else if (newFrame)
+            {
+                mSnapshot.estimated.insert(mSnapshot.estimated.end(),
+                    mHistory.estimated.begin() + estimatedStart, mHistory.estimated.end());
+            }
+            if (newFrame)
+            {
+                mSnapshot.groundTruth.insert(mSnapshot.groundTruth.end(),
+                    mHistory.groundTruth.begin() + mSnapshot.groundTruth.size(), mHistory.groundTruth.end());
+                std::swap(mFrame, mPendingFrame);
+            }
+        }
+
+        for (std::size_t i = estimatedStart; i < mSnapshot.estimated.size(); ++i)
+        {
+            updateRange(mSnapshot.estimated[i]);
+        }
+        for (std::size_t i = groundTruthStart; i < mSnapshot.groundTruth.size(); ++i)
+        {
+            updateRange(mSnapshot.groundTruth[i]);
+        }
     }
 
     void plot()
     {
+        refreshSnapshot();
         mPlottedTrajectory.setTo(cv::Scalar(0));
 
         const float scale = IMAGE_SIZE / std::max((mMaxX - mMinX), (mMaxY - mMinY));
-        drawTrajectory(mEstimatedTrajectory, scale, cv::Scalar(0, 0, 255));
-        drawTrajectory(mGroundTruthTrajectory, scale, cv::Scalar(0, 255, 0));
+        drawTrajectory(mSnapshot.estimated, scale, cv::Scalar(0, 0, 255));
+        drawTrajectory(mSnapshot.groundTruth, scale, cv::Scalar(0, 255, 0));
 
         drawLegend();
 
@@ -121,7 +192,7 @@ public:
 
     void drawLegend()
     {
-        if (mEstimatedTrajectory.empty())
+        if (mSnapshot.estimated.empty())
         {
             return;
         }
@@ -131,7 +202,7 @@ public:
 
         std::array<char, 32> xText{};
         int baseline = 0;
-        const cv::Matx31f currentPosition = mEstimatedTrajectory.back();
+        const cv::Matx31f currentPosition = mSnapshot.estimated.back();
 
         std::snprintf(xText.data(), xText.size(), "X(m): %.2f", currentPosition(0));
         const cv::Size xTextSize = cv::getTextSize(xText.data(), font, fontScale, LINE_THICKNESS, &baseline);
@@ -187,7 +258,12 @@ void Plotter::update(const cv::Mat& frame, const armvo::Pose& pose)
 
 void Plotter::update(const cv::Mat& frame, const armvo::Pose& pose, const armvo::Pose& gt)
 {
-    mImpl->update(frame, pose, gt);
+    mImpl->update(frame, pose, &gt);
+}
+
+void Plotter::updateHistory(const std::vector<armvo::Pose>& poses, std::size_t firstFrameIndex)
+{
+    mImpl->updateHistory(poses, firstFrameIndex);
 }
 
 void Plotter::plot()
