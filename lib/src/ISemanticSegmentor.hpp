@@ -15,6 +15,12 @@ public:
     /// @return Segmentation map of type CV_8UC1 where each pixel stores a class label
     virtual cv::Mat segment(const cv::Mat& img, PixelFormat pixelformat) = 0;
 
+    /// @brief Computes the segmentation map and a frame descriptor in one inference
+    /// @param frameDescriptor Receives an owned, L2-normalized 1 x 64 CV_32F row vector.
+    ///        The dot product of two descriptors gives their cosine similarity.
+    /// @return Label map as above. Both outputs are empty on inference failure.
+    virtual cv::Mat segment(const cv::Mat& img, PixelFormat pixelformat, cv::Mat& frameDescriptor) = 0;
+
     /// @brief Returns whether segmentation uses a non-CPU co-processor, such as a GPU
     virtual bool runsOnCoProcessor() = 0;
 

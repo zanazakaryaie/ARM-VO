@@ -29,6 +29,14 @@ struct Frame
     cv::Mat brief;
 };
 
+struct Matches
+{
+    std::size_t candidate = 0;
+    std::vector<cv::Point2f> matched;
+    std::vector<cv::Point2f> current;
+    std::vector<LoopTrack> tracks;
+};
+
 } // namespace
 
 class LoopDetector::Impl
@@ -45,6 +53,8 @@ class LoopDetector::Impl
     KeypointSampler mSampler;
     BriefDescriptor mBriefDescriptor;
     std::vector<Keypoint> mUsableCorners;
+    std::vector<LoopTrack> mUsableTracks;
+    std::vector<cv::Point2f> mBriefPoints;
 
 public:
 
@@ -60,7 +70,51 @@ public:
 
     std::optional<LoopMatch> observe(const cv::Mat& descriptor, const cv::Mat& gray, const std::vector<Keypoint>& corners)
     {
-        std::optional<LoopMatch> match;
+        const auto matches = findMatches(descriptor, gray, corners, nullptr);
+        const bool wasMatching = mWasMatching;
+        mWasMatching = false;
+        if (matches.matched.size() >= minInliers)
+        {
+            cv::Mat mask;
+            if (!cv::estimateAffinePartial2D(matches.matched, matches.current, mask, cv::RANSAC,
+                                              mRansacTolerance, 64, 0.99, 0).empty())
+            {
+                const int inliers = cv::countNonZero(mask);
+                mWasMatching = inliers >= minInliers && inliers >= 0.4 * matches.matched.size();
+            }
+        }
+        if (mWasMatching && !wasMatching)
+        {
+            return LoopMatch{mNextFrame - 1, matches.candidate};
+        }
+        return std::nullopt;
+    }
+
+    std::optional<PoseConstraint> observe(const cv::Mat& descriptor, const cv::Mat& gray,
+                                          const std::vector<Keypoint>& corners, const std::vector<LoopTrack>& tracks,
+                                          const Pose& motion, const LoopPoseEstimator& estimator)
+    {
+        const auto matches = findMatches(descriptor, gray, corners, &tracks);
+        const bool wasMatching = mWasMatching;
+        mWasMatching = false;
+        if (matches.matched.size() >= minInliers)
+        {
+            auto constraint = estimator.estimate(matches.candidate, mNextFrame - 1, motion,
+                                                 matches.tracks, matches.matched);
+            mWasMatching = constraint.has_value();
+            if (!wasMatching)
+            {
+                return constraint;
+            }
+        }
+        return std::nullopt;
+    }
+
+private:
+    Matches findMatches(const cv::Mat& descriptor, const cv::Mat& gray,
+                        const std::vector<Keypoint>& corners, const std::vector<LoopTrack>* tracks)
+    {
+        Matches matches;
         if (!descriptor.empty())
         {
             if (descriptor.rows != 1 || descriptor.type() != CV_32FC1 ||
@@ -94,55 +148,94 @@ public:
                 const float* values = descriptor.ptr<float>();
                 std::transform(values, values + descriptor.cols, frame.descriptor.ptr<float>(),
                                [inverseNorm = 1.0 / norm](float value) { return static_cast<float>(value * inverseNorm); });
-                // A future revisit needs these descriptors after the camera buffer has been reused.
-                frame.brief = mBriefDescriptor.compute(gray, frame.points);
-                const Frame* best = nullptr;
-                constexpr double nearOne = 1.0 - std::numeric_limits<float>::epsilon();
-                const double minDot = std::min(mMinSimilarity, nearOne);
-                const double maxDistance = 1.0 - mMinSimilarity;
-                double bestDistance = maxDistance;
-                for (const auto& past : mHistory)
+                const Frame* best = findCandidate(frame.descriptor);
+                if (best && tracks && tracks->size() >= minInliers)
                 {
-                    if (mNextFrame - past.index < mMinFrameGap)
-                    {
-                        break;
-                    }
-                    const double dot = frame.descriptor.dot(past.descriptor);
-                    if (dot < minDot)
-                    {
-                        continue;
-                    }
-                    // For unit vectors, half the squared distance equals 1 - cosine.
-                    // Subtracting the vectors first preserves small differences near a perfect match.
-                    double distance = 1.0 - dot;
-                    if (dot >= nearOne)
-                    {
-                        distance = 0.5 * cv::norm(frame.descriptor, past.descriptor, cv::NORM_L2SQR);
-                    }
-                    if (distance <= maxDistance && (!best || distance < bestDistance))
-                    {
-                        best = &past;
-                        bestDistance = distance;
-                        if (bestDistance == 0.0)
-                        {
-                            break;
-                        }
-                    }
+                    matches = matchTracks(frame, *best, gray, *tracks);
                 }
-                if (best && verify(frame, *best))
+                else
                 {
-                    match = LoopMatch{mNextFrame, best->index};
+                    frame.brief = mBriefDescriptor.compute(gray, frame.points);
+                    if (best && !tracks)
+                    {
+                        matches = match(frame.brief, *best, frame.points, nullptr);
+                    }
                 }
                 mHistory.push_back(std::move(frame));
             }
         }
         ++mNextFrame;
-        const bool previousMatch = mWasMatching;
-        mWasMatching = match.has_value();
-        return previousMatch ? std::nullopt : match;
+        return matches;
     }
 
-private:
+    const Frame* findCandidate(const cv::Mat& descriptor) const
+    {
+        const Frame* best = nullptr;
+        constexpr double nearOne = 1.0 - std::numeric_limits<float>::epsilon();
+        const double minDot = std::min(mMinSimilarity, nearOne);
+        const double maxDistance = 1.0 - mMinSimilarity;
+        double bestDistance = maxDistance;
+        for (const auto& past : mHistory)
+        {
+            if (mNextFrame - past.index < mMinFrameGap)
+            {
+                break;
+            }
+            const double dot = descriptor.dot(past.descriptor);
+            if (dot < minDot)
+            {
+                continue;
+            }
+            // For unit vectors, half the squared distance equals 1 - cosine.
+            // Subtracting the vectors first preserves small differences near a perfect match.
+            double distance = 1.0 - dot;
+            if (dot >= nearOne)
+            {
+                distance = 0.5 * cv::norm(descriptor, past.descriptor, cv::NORM_L2SQR);
+            }
+            if (distance <= maxDistance && (!best || distance < bestDistance))
+            {
+                best = &past;
+                bestDistance = distance;
+                if (bestDistance == 0.0)
+                {
+                    break;
+                }
+            }
+        }
+        return best;
+    }
+
+    Matches matchTracks(Frame& frame, const Frame& candidate, const cv::Mat& gray,
+                        const std::vector<LoopTrack>& tracks)
+    {
+        // Tracked pixels may differ from freshly detected corners. Smooth the image
+        // once for both sets, keeping only the sampled corner descriptors in history.
+        mBriefPoints = frame.points;
+        mUsableTracks.clear();
+        for (const auto& track : tracks)
+        {
+            if (insideBorder(track.current.x, track.current.y))
+            {
+                mUsableTracks.push_back(track);
+                mBriefPoints.push_back(track.current);
+            }
+        }
+        const auto brief = mBriefDescriptor.compute(gray, mBriefPoints);
+        const int count = static_cast<int>(frame.points.size());
+        frame.brief = brief.rowRange(0, count).clone();
+        if (mUsableTracks.size() < minInliers)
+        {
+            return {};
+        }
+        return match(brief.rowRange(count, brief.rows), candidate, {}, &mUsableTracks);
+    }
+
+    bool insideBorder(float x, float y) const
+    {
+        return x >= BriefDescriptor::BORDER && x < mFrameSize.width - BriefDescriptor::BORDER &&
+               y >= BriefDescriptor::BORDER && y < mFrameSize.height - BriefDescriptor::BORDER;
+    }
 
     std::vector<cv::Point2f> sampleBriefPoints(const std::vector<Keypoint>& corners)
     {
@@ -155,9 +248,7 @@ private:
         mUsableCorners.reserve(corners.size());
         for (const auto& point : corners)
         {
-            if (point.x >= BriefDescriptor::BORDER && point.x < mFrameSize.width - BriefDescriptor::BORDER &&
-                point.y >= BriefDescriptor::BORDER && point.y < mFrameSize.height - BriefDescriptor::BORDER &&
-                std::isfinite(point.score))
+            if (insideBorder(point.x, point.y) && std::isfinite(point.score))
             {
                 mUsableCorners.push_back(point);
             }
@@ -171,10 +262,11 @@ private:
         return mSampler.run(mUsableCorners, *mGrid, gridRows * gridCols * pointsPerCell);
     }
 
-    bool verify(const Frame& query, const Frame& candidate) const
+    Matches match(const cv::Mat& query, const Frame& candidate, const std::vector<cv::Point2f>& points,
+                  const std::vector<LoopTrack>* tracks) const
     {
         cv::Mat distances, indices;
-        cv::batchDistance(query.brief, candidate.brief, distances, CV_32S, indices, cv::NORM_HAMMING, 2);
+        cv::batchDistance(query, candidate.brief, distances, CV_32S, indices, cv::NORM_HAMMING, 2);
 
         // Keep distinctive matches, with at most one vote per candidate corner.
         std::vector<int> bestQuery(candidate.points.size(), -1);
@@ -191,29 +283,25 @@ private:
                 best = i;
             }
         }
-        std::vector<cv::Point2f> a, b;
+        Matches matches;
+        matches.candidate = candidate.index;
         for (std::size_t i = 0; i < bestQuery.size(); ++i)
         {
             if (bestQuery[i] < 0)
             {
                 continue;
             }
-            a.push_back(candidate.points[i]);
-            b.push_back(query.points[bestQuery[i]]);
+            matches.matched.push_back(candidate.points[i]);
+            if (tracks)
+            {
+                matches.tracks.push_back((*tracks)[bestQuery[i]]);
+            }
+            else
+            {
+                matches.current.push_back(points[bestQuery[i]]);
+            }
         }
-        if (a.size() < minInliers)
-        {
-            return false;
-        }
-
-        // Two correspondences determine an image similarity. Allow some parallax.
-        cv::Mat mask;
-        if (cv::estimateAffinePartial2D(a, b, mask, cv::RANSAC, mRansacTolerance, 64, 0.99, 0).empty())
-        {
-            return false;
-        }
-        const int inliers = cv::countNonZero(mask);
-        return inliers >= minInliers && inliers >= 0.4 * a.size();
+        return matches;
     }
 };
 
@@ -226,6 +314,14 @@ std::optional<LoopMatch> LoopDetector::observe(const cv::Mat& descriptor, const 
                                                const std::vector<Keypoint>& corners)
 {
     return mImpl->observe(descriptor, gray, corners);
+}
+
+std::optional<PoseConstraint> LoopDetector::observe(const cv::Mat& descriptor, const cv::Mat& gray,
+                                                    const std::vector<Keypoint>& corners,
+                                                    const std::vector<LoopTrack>& tracks, const Pose& motion,
+                                                    const LoopPoseEstimator& estimator)
+{
+    return mImpl->observe(descriptor, gray, corners, tracks, motion, estimator);
 }
 
 } // namespace armvo

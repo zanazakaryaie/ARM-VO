@@ -80,9 +80,9 @@ public:
         return mRunsOnGPU;
     }
 
-    cv::Mat segment(const cv::Mat& frame, PixelFormat pixelFormat)
+    cv::Mat segment(const cv::Mat& frame, PixelFormat pixelFormat, cv::Mat* descriptor)
     {
-        if (!frame.isContinuous())
+        if (frame.empty() || !frame.isContinuous())
         {
             return cv::Mat();
         }
@@ -114,6 +114,17 @@ public:
             out.c != MODEL_OUTPUT_CHANNELS || out.elembits() != 32)
         {
             return cv::Mat();
+        }
+
+        if (descriptor)
+        {
+            ncnn::Mat features;
+            if (ex.extract(kDescriptorName, features) != 0 || features.dims != 1 ||
+                features.w != kDescriptorSize || features.elempack != 1 || features.elembits() != 32)
+            {
+                return {};
+            }
+            *descriptor = cv::Mat(1, kDescriptorSize, CV_32F, features.data).clone();
         }
 
         // Argmax
@@ -236,9 +247,9 @@ bool SemanticSegmentorNcnn::runsOnCoProcessor()
     return mImpl->runsOnCoProcessor();
 }
 
-cv::Mat SemanticSegmentorNcnn::segment(const cv::Mat& frame, PixelFormat pixelFormat)
+cv::Mat SemanticSegmentorNcnn::segmentImpl(const cv::Mat& frame, PixelFormat pixelFormat, cv::Mat* descriptor)
 {
-    return mImpl->segment(frame, pixelFormat);
+    return mImpl->segment(frame, pixelFormat, descriptor);
 }
 
 }

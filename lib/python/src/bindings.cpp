@@ -267,7 +267,8 @@ PYBIND11_MODULE(armvo, module)
         .def_readwrite("camera", &armvo::ArmVoConfig::camera)
         .def_readwrite("keypoint_detector", &armvo::ArmVoConfig::keypointDetector)
         .def_readwrite("keypoint_tracker", &armvo::ArmVoConfig::keypointTracker)
-        .def_readwrite("max_vehicle_speed", &armvo::ArmVoConfig::maxVehicleSpeed);
+        .def_readwrite("max_vehicle_speed", &armvo::ArmVoConfig::maxVehicleSpeed)
+        .def_readwrite("loop_closure_enabled", &armvo::ArmVoConfig::loopClosureEnabled);
 
     py::class_<armvo::Pose>(module, "Pose")
         .def(py::init(&identityPose))

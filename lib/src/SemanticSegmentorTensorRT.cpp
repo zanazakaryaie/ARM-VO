@@ -123,6 +123,7 @@ class SemanticSegmentorTensorRT::Impl
     ContextPtr mContext;
     DevicePtr mDeviceInput;
     DevicePtr mDeviceOutput;
+    DevicePtr mDeviceDescriptor;
     StreamPtr mStream;
     std::vector<float> mInput;
     std::vector<float> mOutput;
@@ -155,7 +156,7 @@ public:
             throw std::runtime_error("Failed to create TensorRT execution context");
         }
 
-        validateTensorMetadata();
+        const bool hasDescriptor = validateTensorMetadata();
 
         nvinfer1::Dims inputDims = mEngine->getTensorShape(kModelInputName);
         if (hasDynamicDim(inputDims))
@@ -181,9 +182,25 @@ public:
         void* deviceInput = nullptr;
         void* deviceOutput = nullptr;
         checkCuda(cudaMalloc(&deviceInput, mInput.size() * sizeof(float)), "Failed to allocate TensorRT input buffer");
-        checkCuda(cudaMalloc(&deviceOutput, mOutput.size() * sizeof(float)), "Failed to allocate TensorRT output buffer");
         mDeviceInput.reset(deviceInput);
+        checkCuda(cudaMalloc(&deviceOutput, mOutput.size() * sizeof(float)), "Failed to allocate TensorRT output buffer");
         mDeviceOutput.reset(deviceOutput);
+
+        if (hasDescriptor)
+        {
+            const auto dims = mContext->getTensorShape(kDescriptorName);
+            if (dims.nbDims != 2 || dims.d[0] != 1 || dims.d[1] != kDescriptorSize)
+            {
+                throw std::runtime_error("Unexpected TensorRT frame descriptor shape");
+            }
+            void* deviceDescriptor = nullptr;
+            checkCuda(cudaMalloc(&deviceDescriptor, kDescriptorSize * sizeof(float)), "Failed to allocate descriptor buffer");
+            mDeviceDescriptor.reset(deviceDescriptor);
+            if (!mContext->setTensorAddress(kDescriptorName, deviceDescriptor))
+            {
+                throw std::runtime_error("Failed to bind TensorRT descriptor buffer");
+            }
+        }
 
         cudaStream_t rawStream = nullptr;
         checkCuda(cudaStreamCreate(&rawStream), "Failed to create TensorRT CUDA stream");
@@ -201,11 +218,16 @@ public:
         return true;
     }
 
-    cv::Mat segment(const cv::Mat& frame, PixelFormat pixelFormat)
+    cv::Mat segment(const cv::Mat& frame, PixelFormat pixelFormat, cv::Mat* descriptor)
     {
-        if (!frame.isContinuous())
+        if (frame.empty() || !frame.isContinuous())
         {
             return cv::Mat();
+        }
+
+        if (descriptor && !mDeviceDescriptor)
+        {
+            return {};
         }
 
         preprocess(frame, pixelFormat);
@@ -225,6 +247,16 @@ public:
                             cudaMemcpyDeviceToHost, mStream.get()) != cudaSuccess)
         {
             return cv::Mat();
+        }
+
+        if (descriptor)
+        {
+            descriptor->create(1, kDescriptorSize, CV_32F);
+            if (cudaMemcpyAsync(descriptor->data, mDeviceDescriptor.get(), kDescriptorSize * sizeof(float),
+                                cudaMemcpyDeviceToHost, mStream.get()) != cudaSuccess)
+            {
+                return {};
+            }
         }
 
         if (cudaStreamSynchronize(mStream.get()) != cudaSuccess)
@@ -272,10 +304,11 @@ private:
         return data;
     }
 
-    void validateTensorMetadata() const
+    bool validateTensorMetadata() const
     {
         bool foundInput = false;
         bool foundOutput = false;
+        bool foundDescriptor = false;
 
         for (int32_t i = 0; i < mEngine->getNbIOTensors(); i++)
         {
@@ -292,6 +325,15 @@ private:
                 if (mEngine->getTensorIOMode(name) != nvinfer1::TensorIOMode::kINPUT)
                 {
                     throw std::runtime_error("TensorRT input tensor has unexpected IO mode");
+                }
+            }
+            else if (tensorName == kDescriptorName)
+            {
+                foundDescriptor = true;
+                if (mEngine->getTensorIOMode(name) != nvinfer1::TensorIOMode::kOUTPUT ||
+                    mEngine->getTensorDataType(name) != nvinfer1::DataType::kFLOAT)
+                {
+                    throw std::runtime_error("Expected an FP32 TensorRT frame descriptor output");
                 }
             }
             else if (tensorName == kModelOutputName)
@@ -314,6 +356,7 @@ private:
         {
             throw std::runtime_error("TensorRT segmentor currently expects FP32 input and output tensors");
         }
+        return foundDescriptor;
     }
 
     void preprocess(const cv::Mat& frame, PixelFormat pixelFormat)
@@ -404,9 +447,9 @@ bool SemanticSegmentorTensorRT::runsOnCoProcessor()
     return mImpl->runsOnCoProcessor();
 }
 
-cv::Mat SemanticSegmentorTensorRT::segment(const cv::Mat& frame, PixelFormat pixelFormat)
+cv::Mat SemanticSegmentorTensorRT::segmentImpl(const cv::Mat& frame, PixelFormat pixelFormat, cv::Mat* descriptor)
 {
-    return mImpl->segment(frame, pixelFormat);
+    return mImpl->segment(frame, pixelFormat, descriptor);
 }
 
 } // namespace armvo

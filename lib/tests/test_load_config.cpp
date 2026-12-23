@@ -99,6 +99,7 @@ TEST_CASE("ArmVoConfig")
         armvo::ArmVoConfig config = armvo::ArmVoConfig::load(configPath.string());
 
         CHECK(config.maxVehicleSpeed == 80);
+        CHECK_FALSE(config.loopClosureEnabled);
 
         CHECK(config.camera.fps == 15);
         CHECK(config.camera.height == 1.6f);
@@ -116,6 +117,34 @@ TEST_CASE("ArmVoConfig")
         CHECK(config.keypointDetector.numberOfImageGridCols == 10);
 
         CHECK(config.keypointTracker.windowSize == 21);
+    }
+
+    SECTION("loop closure can be enabled or disabled")
+    {
+        TempDir tmp;
+        const auto path = tmp.path() / "loop.yaml";
+        const auto config = makeSampleConfig("gray") + "\nLoop_Closure:\n  enabled: ";
+        for (const auto value : {"true", "1"})
+        {
+            writeConfigFile(path, config + value + "\n");
+            CHECK(armvo::ArmVoConfig::load(path.string()).loopClosureEnabled);
+        }
+        for (const auto value : {"false", "0"})
+        {
+            writeConfigFile(path, config + value + "\n");
+            CHECK_FALSE(armvo::ArmVoConfig::load(path.string()).loopClosureEnabled);
+        }
+    }
+
+    SECTION("invalid loop closure settings are rejected")
+    {
+        TempDir tmp;
+        const auto path = tmp.path() / "invalid_loop.yaml";
+        for (const auto value : {"true", "{enabled: 2}", "{enabled: maybe}", "{other: true}"})
+        {
+            writeConfigFile(path, makeSampleConfig("gray") + "\nLoop_Closure: " + value + "\n");
+            CHECK_THROWS_AS(armvo::ArmVoConfig::load(path.string()), std::logic_error);
+        }
     }
 
     SECTION("load parses bgr pixel format")

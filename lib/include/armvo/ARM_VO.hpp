@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstddef>
+#include <functional>
 #include <memory>
+#include <vector>
 
 #include <armvo/Types.hpp>
 
@@ -18,6 +21,21 @@ public:
 
     ArmVo(const ArmVo&) = delete;
     ArmVo& operator=(const ArmVo&) = delete;
+
+    /// @brief Corrected poses in frame order and their zero-based start index.
+    /// @note Initialization is frame zero. Skipped frames count, failed calls do not.
+    using TrajectoryUpdateCallback = std::function<void(const std::vector<Pose>&, std::size_t)>;
+
+    /// @brief Replaces the trajectory callback. Pass an empty function to unregister.
+    /// @note Called on the backend thread, possibly before update() returns. The pose
+    ///       range is valid during the call. Do not re-enter ArmVo from the callback.
+    ///       A callback already in progress may finish after replacement. Keep captured
+    ///       resources alive until waitForBackend() returns or destruction completes.
+    void setTrajectoryUpdateCallback(TrajectoryUpdateCallback callback);
+
+    /// @brief Waits for pending optimizations and callbacks before consuming final results.
+    /// @throws Rethrows a backend or callback exception, also reported on the next submission.
+    void waitForBackend();
 
     /// @brief Initializes tracking from the first frame and sets pose to identity
     /// @param frame Input image. Expected type is CV_8UC1 for Gray and CV_8UC3 for RGB/BGR

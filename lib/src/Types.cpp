@@ -89,6 +89,29 @@ ArmVoConfig ArmVoConfig::load(const std::string& filepath)
     }
     vehicleNode["max_speed"] >> config.maxVehicleSpeed;
 
+    const auto loopClosure = fs["Loop_Closure"];
+    if (!loopClosure.empty())
+    {
+        if (!loopClosure.isMap())
+        {
+            throw std::logic_error("Loop_Closure must be a map");
+        }
+        // OpenCV reads YAML booleans as strings and JSON booleans as integers.
+        const auto enabled = loopClosure["enabled"];
+        if (enabled.isString() && (enabled.string() == "true" || enabled.string() == "false"))
+        {
+            config.loopClosureEnabled = enabled.string() == "true";
+        }
+        else if (enabled.isInt() && (static_cast<int>(enabled) == 0 || static_cast<int>(enabled) == 1))
+        {
+            config.loopClosureEnabled = static_cast<int>(enabled) == 1;
+        }
+        else
+        {
+            throw std::invalid_argument("Loop_Closure.enabled must be true or false");
+        }
+    }
+
     fs.release();
 
     return config;

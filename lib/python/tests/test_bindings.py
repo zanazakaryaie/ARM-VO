@@ -32,6 +32,7 @@ class TestBindings(unittest.TestCase):
         np.testing.assert_allclose(config.camera.intrinsics, np.eye(3, dtype=np.float32))
         self.assertEqual(config.camera.pixel_format, armvo.PixelFormat.GRAY)
         self.assertIsNone(config.camera.distortions)
+        self.assertFalse(config.loop_closure_enabled)
 
         config.camera.distortions = [0.1, -0.2, 0.003, 0.004, 0.05]
         np.testing.assert_allclose(config.camera.distortions, np.array([0.1, -0.2, 0.003, 0.004, 0.05]))
@@ -68,6 +69,9 @@ class TestBindings(unittest.TestCase):
 
             Keypoint_Tracker:
               window_size: 21
+
+            Loop_Closure:
+              enabled: true
             """
         )
 
@@ -83,6 +87,7 @@ class TestBindings(unittest.TestCase):
         self.assertEqual(config.keypoint_detector.number_of_image_grid_cols, 10)
         self.assertEqual(config.keypoint_tracker.window_size, 21)
         self.assertEqual(config.max_vehicle_speed, 80)
+        self.assertTrue(config.loop_closure_enabled)
         np.testing.assert_allclose(
             config.camera.intrinsics,
             np.array([[718.856, 0.0, 607.1928], [0.0, 718.856, 185.2157], [0.0, 0.0, 1.0]], dtype=np.float32),

@@ -117,3 +117,20 @@ TEST_CASE("ArmVo initializes pose from a valid textured frame")
     CHECK(vo.initialize(cv::Mat(), pose) == armvo::Status::INVALID_FRAME);
     CHECK_FALSE(vo.isInitialized());
 }
+
+TEST_CASE("ArmVo loop closure is optional and starts a fresh sequence on initialization")
+{
+    auto config = makeConfig();
+    REQUIRE_FALSE(config.loopClosureEnabled);
+    config.loopClosureEnabled = true;
+    armvo::ArmVo vo(config);
+    armvo::Pose pose;
+    vo.waitForBackend();
+    const auto frame = makeHighTextureGrayFrame();
+    REQUIRE(vo.initialize(frame, pose) == armvo::Status::SUCCESS);
+    CHECK(vo.update(cv::Mat(), pose) == armvo::Status::INVALID_FRAME);
+    vo.waitForBackend();
+    REQUIRE(vo.initialize(frame, pose) == armvo::Status::SUCCESS);
+    vo.waitForBackend();
+    checkIdentityPose(pose);
+}
