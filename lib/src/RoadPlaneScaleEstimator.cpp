@@ -11,6 +11,7 @@
 #include "Geometry.hpp"
 #include "KeypointSampler.hpp"
 #include "KeypointTracker.hpp"
+#include "Sampson.hpp"
 
 namespace armvo
 {
@@ -184,7 +185,7 @@ private:
             }
         }
 
-        const std::vector<float> residuals = sampsonDistanceSquaredH(Homography, inlierPrevPoints, inlierCurrPoints);
+        const std::vector<float> residuals = Sampson::distanceSquaredH(Homography, inlierPrevPoints, inlierCurrPoints);
         const float sum = std::accumulate(residuals.begin(), residuals.end(), 0.0f);
         const float sampsonDistance = sum / residuals.size();
         output.weight = 1.0f / (1e-6f + sampsonDistance);

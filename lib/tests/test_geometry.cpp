@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Geometry.hpp"
+#include "Sampson.hpp"
 
 namespace
 {
@@ -324,6 +325,36 @@ TEST_CASE("undistortPoints matches OpenCV's camera-space correction")
     CHECK(maxPointDistance(actual, expected) < kTightEps);
 }
 
+TEST_CASE("GRIC switches models near the frame skipping threshold")
+{
+    // Horizontal epipolar lines give dy^2 / 2. The identity homography gives
+    // (dx^2 + dy^2) / 2. Keep all residuals below GRIC's truncation limits.
+    const cv::Matx33f F(0, 0, 0, 0, 0, -1, 0, 1, 0);
+    const auto H = cv::Matx33f::eye();
+    const std::vector<cv::Point2f> source{{10, 20}, {30, 15}, {20, 60}, {40, 50}, {60, 30}};
+    armvo::GRIC gric;
+    for (const float dx : {1.98f, 2.0f})
+    {
+        CAPTURE(dx);
+        auto target = source;
+        target[0] += cv::Point2f(dx, 1);
+        target[1] += cv::Point2f(dx, 1);
+
+        const auto f = armvo::Sampson::distanceSquaredF(F, source, target);
+        const auto h = armvo::Sampson::distanceSquaredH(H, source, target);
+        REQUIRE(f.size() == source.size());
+        REQUIRE(h.size() == source.size());
+        CHECK(f[0] == Approx(0.5f).margin(1e-5));
+        CHECK(h[0] == Approx((dx * dx + 1) / 2).margin(1e-5));
+
+        const float fCost = gric.calculateFcost(source, target, F, 1.0f);
+        const float hCost = gric.calculateHcost(source, target, H, 1.0f);
+        // With five pairs the penalty difference is 5 log(4) - log(20).
+        CHECK(fCost - hCost == Approx(5 * std::log(4.0) - std::log(20.0) - dx * dx).margin(1e-4));
+        CHECK((hCost < fCost) == (dx < 2.0f));
+    }
+}
+
 TEST_CASE("GRIC assigns lower cost to the correct model than to a wrong model")
 {
     armvo::GRIC gric;
@@ -434,4 +465,139 @@ TEST_CASE("MotionEstimator recovers rotation and unit translation direction from
     CHECK(cv::norm(pose.rotation - rotation) < kEps);
     CHECK(std::abs(cv::norm(pose.translation) - 1.0f) < kTightEps);
     CHECK(dotVec(pose.translation, expectedTranslation) > 0.99f);
+}
+
+TEST_CASE("Signed Sampson Jacobian agrees with central differences in all five motion coordinates")
+{
+    const auto inverseK = cv::Matx33d(makeIntrinsics()).inv();
+    cv::Matx33d rotation;
+    cv::Rodrigues(cv::Vec3d(0.12, -0.07, 0.04), rotation);
+    // Use known orthonormal tangent bases for both choices of reference axis.
+    cv::Vec3d direction, first, second;
+    SECTION("mostly forward motion")
+    {
+        direction = {0, 0.6, 0.8};
+        first = {0, 0.8, -0.6};
+        second = {-1, 0, 0};
+    }
+    SECTION("mostly lateral motion")
+    {
+        direction = {0.96, 0, 0.28};
+        first = {-0.28, 0, 0.96};
+        second = {0, -1, 0};
+    }
+
+    // An off-epipolar correspondence exercises the denominator derivative.
+    const cv::Point2f source(123.5f, 311.25f);
+    const cv::Point2f target(207.75f, 184.5f);
+    const auto model = armvo::Sampson::makeModel(inverseK, rotation, direction);
+    const auto sample = armvo::Sampson::linearize(model, source, target);
+    REQUIRE(sample.has_value());
+
+    // Evaluate the signed residual independently using rays and epipolar lines.
+    const auto a = inverseK * cv::Vec3d(source.x, source.y, 1);
+    const auto b = inverseK * cv::Vec3d(target.x, target.y, 1);
+    const auto residual = [&](const cv::Matx33d& R, const cv::Vec3d& u) {
+        const auto normal = u.cross(R * a);
+        const auto lineB = inverseK.t() * normal;
+        const auto lineA = inverseK.t() * R.t() * b.cross(u);
+        return b.dot(normal) / std::sqrt(lineA[0] * lineA[0] + lineA[1] * lineA[1] +
+                                         lineB[0] * lineB[0] + lineB[1] * lineB[1]);
+    };
+    const double r = residual(rotation, direction);
+    REQUIRE(std::abs(r) > 1e-3);
+    CHECK(sample->squaredError == Approx(r * r).epsilon(1e-9));
+    for (int j = 0; j < 5; ++j)
+    {
+        CAPTURE(j);
+        const auto perturbed = [&](double angle) {
+            if (j < 3)
+            {
+                cv::Vec3d delta(0, 0, 0);
+                delta[j] = angle;
+                cv::Matx33d increment;
+                cv::Rodrigues(delta, increment);
+                return residual(increment * rotation, direction);
+            }
+            const auto& tangent = j == 3 ? first : second;
+            return residual(rotation, std::cos(angle) * direction + std::sin(angle) * tangent);
+        };
+        constexpr double h = 1e-6;
+        const double numerical = (perturbed(h) - perturbed(-h)) / (2 * h);
+        const double analytical = std::sqrt(sample->weight) * sample->row[j];
+        CHECK(analytical == Approx(numerical).epsilon(1e-7).margin(1e-6));
+    }
+}
+
+TEST_CASE("Motion uncertainty responds to Sampson residuals, parallax and metric scale")
+{
+    const auto K = makeIntrinsics();
+    const auto inverseK = cv::Matx33d(K).inv();
+    const auto scene = makeNonPlanarScenePoints();
+    const auto source = projectPoints(K, scene);
+    const auto rotation = rodrigues({0.015f, -0.025f, 0.04f});
+    const armvo::Pose motion{rotation, {0.5f, 0, 0}};
+    auto target = projectPoints(K, scene, rotation, {0.5f, 0, 0});
+    cv::Mat mask(static_cast<int>(source.size()), 1, CV_8U, cv::Scalar(1));
+    const auto clean = armvo::estimateMotionUncertainty(inverseK, motion, source, target, mask);
+    REQUIRE(clean.rotationStdDev > 0);
+    REQUIRE(clean.translationStdDev > 0);
+
+    SECTION("larger image residuals reduce confidence in the same motion")
+    {
+        for (std::size_t i = 0; i < target.size(); ++i)
+        {
+            target[i].y += i % 2 == 0 ? 1.0f : -1.0f;
+        }
+        const auto noisy = armvo::estimateMotionUncertainty(inverseK, motion, source, target, mask);
+        CHECK(noisy.rotationStdDev > clean.rotationStdDev);
+        CHECK(noisy.translationStdDev > clean.translationStdDev);
+
+        // Above the noise floor, changing pixel units must leave the angular prior
+        // and measurement precision in the same proportion.
+        auto scaledSource = source;
+        for (std::size_t i = 0; i < target.size(); ++i)
+        {
+            scaledSource[i] *= 2.0f;
+            target[i] *= 2.0f;
+        }
+        const auto scaledInverseK = inverseK * cv::Matx33d::diag({0.5, 0.5, 1});
+        const auto scaled = armvo::estimateMotionUncertainty(scaledInverseK, motion, scaledSource, target, mask);
+        CHECK(scaled.rotationStdDev == Approx(noisy.rotationStdDev).epsilon(1e-8));
+        CHECK(scaled.translationStdDev == Approx(noisy.translationStdDev).epsilon(1e-8));
+    }
+
+    SECTION("zero parallax leaves the direction unobservable even with perfect residuals")
+    {
+        target = projectPoints(K, scene, rotation);
+        const auto distant = armvo::estimateMotionUncertainty(inverseK, motion, source, target, mask);
+        CHECK(std::isfinite(distant.translationStdDev));
+        CHECK(distant.translationStdDev > clean.translationStdDev);
+    }
+
+    SECTION("changing scale alone preserves angular uncertainty")
+    {
+        const armvo::Pose longer{rotation, {1, 0, 0}};
+        const auto scaled = armvo::estimateMotionUncertainty(inverseK, longer, source, target, mask);
+        CHECK(scaled.translationStdDev == Approx(2 * clean.translationStdDev));
+        CHECK(scaled.rotationStdDev == Approx(clean.rotationStdDev));
+    }
+
+    SECTION("outliers rejected by the refined mask have no influence")
+    {
+        mask.data[0] = 0;
+        const auto masked = armvo::estimateMotionUncertainty(inverseK, motion, source, target, mask);
+        target.front() = {2000, 2000};
+        const auto outlier = armvo::estimateMotionUncertainty(inverseK, motion, source, target, mask);
+        CHECK(outlier.translationStdDev == masked.translationStdDev);
+        CHECK(outlier.rotationStdDev == masked.rotationStdDev);
+    }
+
+    SECTION("with no usable inliers only the angular prior and assumed scale uncertainty remain")
+    {
+        mask.setTo(0);
+        const auto weak = armvo::estimateMotionUncertainty(inverseK, motion, source, target, mask);
+        CHECK(weak.rotationStdDev == Approx(1.0));
+        CHECK(weak.translationStdDev == Approx(0.5 * std::sqrt((2.0 + 0.05 * 0.05) / 3.0)));
+    }
 }
