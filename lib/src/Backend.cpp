@@ -21,11 +21,20 @@ namespace armvo
 namespace
 {
 constexpr std::size_t queueCapacity = 4;
+constexpr std::size_t rotationNormalizationInterval = 128;
 
-Pose compose(const Pose& worldFromPrevious, const Pose& previousFromCurrent)
+Pose compose(const Pose& worldFromPrevious, const Pose& previousFromCurrent, std::size_t vertex)
 {
-    return {worldFromPrevious.rotation * previousFromCurrent.rotation,
-            worldFromPrevious.translation + worldFromPrevious.rotation * previousFromCurrent.translation};
+    auto rotation = worldFromPrevious.rotation * previousFromCurrent.rotation;
+    // Keep the axes orthonormal on long drives.
+    if (vertex % rotationNormalizationInterval == 0)
+    {
+        const auto x = cv::normalize(cv::Vec3f(rotation.val));
+        const auto z = cv::normalize(x.cross(cv::Vec3f(rotation.val + 3)));
+        const auto y = z.cross(x);
+        rotation = {x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2]};
+    }
+    return {rotation, worldFromPrevious.translation + worldFromPrevious.rotation * previousFromCurrent.translation};
 }
 } // namespace
 
@@ -41,6 +50,7 @@ class Backend::Impl
     std::mutex mMutex;
     std::condition_variable mChanged;
     std::deque<std::optional<BackendFrame>> mQueue;
+    std::size_t mSubmittedPoses = 0;
     Pose mLatest{cv::Matx33f::eye(), cv::Matx31f::zeros()};
     std::shared_ptr<ArmVo::TrajectoryUpdateCallback> mCallback;
     std::exception_ptr mFailure;
@@ -50,29 +60,52 @@ class Backend::Impl
 
 public:
     explicit Impl(const CameraConfig& camera)
-        : mEstimator(camera), mInverseIntrinsics(cv::Matx33d(camera.intrinsics).inv()), mWorker(&Impl::run, this)
+        : mEstimator(camera), mInverseIntrinsics(cv::Matx33d(camera.intrinsics).inv())
     {
     }
 
-    ~Impl()
+    static std::shared_ptr<Impl> create(const CameraConfig& camera)
     {
+        auto impl = std::make_shared<Impl>(camera);
+        impl->mWorker = std::thread(&Impl::run, impl);
+        return impl;
+    }
+
+    void shutdown()
+    {
+        const bool onWorker = mWorker.get_id() == std::this_thread::get_id();
         {
             std::scoped_lock lock(mMutex);
             mStopping = true;
+            if (onWorker)
+            {
+                mQueue.clear();
+            }
         }
         mChanged.notify_all();
+        if (onWorker)
+        {
+            // The thread owns Impl until run() returns.
+            mWorker.detach();
+            return;
+        }
         mWorker.join();
     }
 
     Pose submit(std::optional<BackendFrame> frame)
     {
         std::unique_lock lock(mMutex);
+        checkCaller();
         mChanged.wait(lock, [this] { return mQueue.size() < queueCapacity || mFailure; });
         checkFailure();
         mQueue.push_back(std::move(frame));
         if (mQueue.back())
         {
-            mLatest = compose(mLatest, mQueue.back()->previousFromCurrent);
+            if (mSubmittedPoses > 0)
+            {
+                mLatest = compose(mLatest, mQueue.back()->previousFromCurrent, mSubmittedPoses);
+            }
+            ++mSubmittedPoses;
         }
         mChanged.notify_all();
         return mLatest;
@@ -92,11 +125,20 @@ public:
     void wait()
     {
         std::unique_lock lock(mMutex);
+        checkCaller();
         mChanged.wait(lock, [this] { return (mQueue.empty() && !mBusy) || mFailure; });
         checkFailure();
     }
 
 private:
+    void checkCaller() const
+    {
+        if (mStopping || mWorker.get_id() == std::this_thread::get_id())
+        {
+            throw std::logic_error("Cannot submit or wait from the backend callback");
+        }
+    }
+
     void checkFailure() const
     {
         if (mFailure)
@@ -166,7 +208,7 @@ private:
                                                          frame.currentPoints, frame.previousPoints, frame.inlierMask);
             mConstraints.emplace_back(vertex - 1, vertex, frame.previousFromCurrent,
                                       noise.translationStdDev, noise.rotationStdDev);
-            mPoses.push_back(compose(mPoses.back(), frame.previousFromCurrent));
+            mPoses.push_back(compose(mPoses.back(), frame.previousFromCurrent, vertex));
         }
 
         const auto loop = mDetector.observe(frame.descriptor, frame.gray, frame.corners, frame.tracks,
@@ -185,6 +227,7 @@ private:
         {
             // Keep the odometry chain and discard just the failed loop measurement.
             mConstraints.pop_back();
+            mDetector.rejectLoop();
             return;
         }
         publish(anchor);
@@ -201,11 +244,13 @@ private:
             // Replay the unoptimized tail under the same lock as submit(). New odometry
             // starts at the corrected tip even when the frontend is several frames ahead.
             mLatest = mPoses.back();
+            auto vertex = mPoses.size();
             for (const auto& pending : mQueue)
             {
                 if (pending)
                 {
-                    mLatest = compose(mLatest, pending->previousFromCurrent);
+                    mLatest = compose(mLatest, pending->previousFromCurrent, vertex);
+                    ++vertex;
                 }
                 tail[count++] = mLatest;
             }
@@ -228,8 +273,13 @@ private:
 };
 
 Backend::Backend(const CameraConfig& camera)
-    : mImpl(std::make_shared<Impl>(camera))
+    : mImpl(Impl::create(camera))
 {
+}
+
+Backend::~Backend()
+{
+    mImpl->shutdown();
 }
 
 Pose Backend::submit(std::optional<BackendFrame> frame)

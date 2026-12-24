@@ -36,7 +36,7 @@ catch_discover_tests(test_loop_pose_estimator)
 add_executable(test_backend test_backend.cpp)
 target_include_directories(test_backend PRIVATE ${ARMVO_PRIVATE_TEST_INCLUDE_DIR})
 target_link_libraries(test_backend PRIVATE Catch2::Catch2WithMain ArmVO Threads::Threads)
-catch_discover_tests(test_backend)
+catch_discover_tests(test_backend PROPERTIES TIMEOUT 30)
 
 add_executable(test_pose_graph_optimizer test_pose_graph_optimizer.cpp)
 target_include_directories(test_pose_graph_optimizer PRIVATE ${ARMVO_PRIVATE_TEST_INCLUDE_DIR})

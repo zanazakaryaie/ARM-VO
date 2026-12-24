@@ -109,6 +109,20 @@ TEST_CASE("LoopDetector applies cosine and temporal gates before reporting a rev
     CHECK_FALSE(revisit.observe(detector));
 }
 
+TEST_CASE("LoopDetector retries a rejected loop without losing the frame history")
+{
+    armvo::LoopDetector detector(0.99, 1);
+    const Scene scene = makeScene();
+    REQUIRE_FALSE(scene.observe(detector));
+    REQUIRE(scene.observe(detector));
+    detector.rejectLoop();
+    const auto retry = scene.observe(detector);
+    REQUIRE(retry);
+    CHECK(retry->from == 0);
+    CHECK(retry->to == 2);
+    CHECK_FALSE(scene.observe(detector));
+}
+
 TEST_CASE("LoopDetector rejects ambiguous, concentrated, and geometrically inconsistent matches")
 {
     Scene first = makeScene();

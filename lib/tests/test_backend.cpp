@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <future>
+#include <memory>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -42,6 +43,9 @@ armvo::BackendFrame observation(float step, bool revisit)
 
 constexpr std::size_t minAcceptedGap = 100;
 constexpr std::size_t revisitIndex = minAcceptedGap + 1; // One skipped output in submitLoop.
+// The -0.7 m and +1 m steps leave 0.3 m of drift. Require at least 1 mm of improvement.
+constexpr double maxCorrectedDrift = 0.3 - 0.001;
+const cv::Matx33f quarterTurn(0, 0, 1, 0, 1, 0, -1, 0, 0);
 
 void advanceToRevisit(armvo::Backend& backend, std::size_t nextIndex)
 {
@@ -85,7 +89,7 @@ TEST_CASE("Backend closes a metric loop and propagates the correction through su
     const auto revisit = revisitIndex - start;
     REQUIRE(corrected.size() > revisit);
     CHECK(corrected[0].translation == corrected[1].translation);
-    CHECK(cv::norm(corrected[revisit].translation) < 0.299);
+    CHECK(cv::norm(corrected[revisit].translation) < maxCorrectedDrift);
     // Collinear steps share the correction in proportion to their variances.
     const double firstCorrection = -0.7 - corrected.front().translation(0);
     const double lastCorrection = 1.0 - (corrected[revisit].translation(0) - corrected[revisit - 1].translation(0));
@@ -140,7 +144,7 @@ TEST_CASE("Backend applies corrections without a subscriber and drains on destru
         backend.setTrajectoryUpdateCallback({});
         submitLoop(backend);
         backend.wait();
-        CHECK(cv::norm(backend.submit(std::nullopt).translation) < 0.299);
+        CHECK(cv::norm(backend.submit(std::nullopt).translation) < maxCorrectedDrift);
     }
     CHECK(calls == 0);
     {
@@ -178,6 +182,79 @@ TEST_CASE("Backend propagates worker errors to the caller")
     CHECK_THROWS_WITH(backend.submit(std::nullopt), "callback failure");
 }
 
+TEST_CASE("Backend rejects blocking calls from its callback")
+{
+    armvo::Backend backend(calibration());
+    SECTION("wait")
+    {
+        backend.setTrajectoryUpdateCallback([&](const std::vector<armvo::Pose>&, std::size_t) {
+            backend.wait();
+        });
+    }
+    SECTION("submit")
+    {
+        backend.setTrajectoryUpdateCallback([&](const std::vector<armvo::Pose>&, std::size_t) {
+            backend.submit(std::nullopt);
+        });
+    }
+    submitLoop(backend);
+    CHECK_THROWS_AS(backend.wait(), std::logic_error);
+}
+
+TEST_CASE("Backend can be destroyed by its own callback")
+{
+    std::promise<std::unique_ptr<armvo::Backend>> transfer;
+    auto owner = transfer.get_future();
+    std::promise<void> finished;
+    auto exited = finished.get_future();
+    int calls = 0;
+    auto backend = std::make_unique<armvo::Backend>(calibration());
+    backend->setTrajectoryUpdateCallback([&](const std::vector<armvo::Pose>&, std::size_t) {
+        if (++calls == 1)
+        {
+            owner.get().reset();
+            finished.set_value_at_thread_exit();
+        }
+    });
+    submitLoop(*backend);
+    // Queue a second loop before handing the backend to the first callback.
+    backend->submit(armvo::BackendFrame{});
+    backend->submit(observation(-1, false));
+    transfer.set_value(std::move(backend));
+    REQUIRE(exited.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    CHECK(calls == 1);
+}
+
+TEST_CASE("Backend blocks submissions when full and resumes when the worker drains the queue")
+{
+    std::promise<void> entered, resume, submitting;
+    auto release = resume.get_future();
+    armvo::Backend backend(calibration());
+    backend.setTrajectoryUpdateCallback([&](const std::vector<armvo::Pose>&, std::size_t) {
+        entered.set_value();
+        if (release.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
+        {
+            throw std::runtime_error("Timed out waiting for the queue to fill");
+        }
+    });
+    submitLoop(backend);
+    REQUIRE(entered.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    for (int i = 0; i < 4; ++i)
+    {
+        backend.submit(std::nullopt);
+    }
+    auto fifth = std::async(std::launch::async, [&] {
+        submitting.set_value();
+        backend.submit(std::nullopt);
+    });
+    REQUIRE(submitting.get_future().wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+    CHECK(fifth.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout);
+    resume.set_value();
+    REQUIRE(fifth.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    fifth.get();
+    backend.wait();
+}
+
 TEST_CASE("Overlapping loops replay queued motion and skipped outputs after the second correction")
 {
     std::promise<float> entered;
@@ -207,7 +284,17 @@ TEST_CASE("Overlapping loops replay queued motion and skipped outputs after the 
     motion.previousFromCurrent.translation = {0.5f, 0, 0};
     const auto next = backend.submit(motion);
     backend.submit(observation(-1, false)); // Matches vertex 1 inside the previous loop.
-    backend.submit(motion);
+    armvo::Pose pending{cv::Matx33f::eye(), cv::Matx31f::zeros()};
+    SECTION("a turn followed by a skipped frame")
+    {
+        motion.previousFromCurrent.rotation = quarterTurn;
+        pending = motion.previousFromCurrent;
+        backend.submit(motion);
+    }
+    SECTION("two consecutive skipped frames")
+    {
+        backend.submit(std::nullopt);
+    }
     backend.submit(std::nullopt);
     resume.set_value();
     backend.wait();
@@ -215,10 +302,17 @@ TEST_CASE("Overlapping loops replay queued motion and skipped outputs after the 
     REQUIRE(start == 1);
     REQUIRE(corrected.size() == revisitIndex + 4);
     const auto& tip = corrected[revisitIndex + 2 - start];
-    const auto expected = tip.translation + tip.rotation * motion.previousFromCurrent.translation;
+    const auto expected = tip.translation + tip.rotation * pending.translation;
+    const auto expectedRotation = tip.rotation * pending.rotation;
     CHECK(cv::norm(corrected[corrected.size() - 2].translation - expected) < 1e-5);
+    CHECK(cv::norm(corrected[corrected.size() - 2].rotation - expectedRotation) < 1e-5);
     CHECK(corrected.back().translation == corrected[corrected.size() - 2].translation);
-    CHECK(cv::norm(backend.submit(std::nullopt).translation - expected) < 1e-5);
+    CHECK(corrected.back().rotation == corrected[corrected.size() - 2].rotation);
+    armvo::BackendFrame forward;
+    forward.previousFromCurrent.translation = {0, 0, 1};
+    const auto after = backend.submit(forward);
+    CHECK(cv::norm(after.rotation - expectedRotation) < 1e-5);
+    CHECK(cv::norm(after.translation - (expected + expectedRotation * forward.previousFromCurrent.translation)) < 1e-5);
     backend.wait();
 }
 
@@ -289,7 +383,7 @@ TEST_CASE("A second independent loop updates only frames after its matched pose 
     CHECK(starts.front() == 1);
     CHECK(starts.back() == revisitIndex + 3);
     REQUIRE(corrected.size() == minAcceptedGap);
-    CHECK(cv::norm(corrected.back().translation - anchor.translation) < 0.299);
+    CHECK(cv::norm(corrected.back().translation - anchor.translation) < maxCorrectedDrift);
 }
 
 TEST_CASE("Backend integrates motion without a descriptor even when the first descriptor is unavailable")
@@ -302,4 +396,66 @@ TEST_CASE("Backend integrates motion without a descriptor even when the first de
     CHECK(backend.submit(std::nullopt).translation(0) == Approx(1.5));
     CHECK(backend.submit(observation(0.5f, true)).translation(0) == Approx(2.0));
     backend.wait();
+}
+
+TEST_CASE("Backend composes rotations in order and moves along the rotated camera axis")
+{
+    armvo::Backend backend(calibration());
+    backend.submit(armvo::BackendFrame{});
+    armvo::BackendFrame turn;
+    turn.previousFromCurrent.rotation = quarterTurn;
+    backend.submit(turn);
+    armvo::BackendFrame step;
+    step.previousFromCurrent.rotation = {1, 0, 0, 0, 0, -1, 0, 1, 0};
+    step.previousFromCurrent.translation = {0, 0, 2};
+    const auto pose = backend.submit(step);
+    backend.wait();
+    CHECK(pose.translation == cv::Matx31f(2, 0, 0));
+    CHECK(pose.rotation == cv::Matx33f(0, 1, 0, 0, 0, -1, -1, 0, 0));
+}
+
+TEST_CASE("Backend keeps accumulated rotations orthonormal on long sequences")
+{
+    armvo::Backend backend(calibration());
+    backend.submit(armvo::BackendFrame{});
+    const float c = std::cos(0.01f);
+    const float s = std::sin(0.01f);
+    armvo::BackendFrame step;
+    step.previousFromCurrent.rotation = {c, 0, s, 0, 1, 0, -s, 0, c};
+    for (int i = 0; i < 4096; ++i)
+    {
+        backend.submit(step);
+    }
+    const auto rotation = backend.submit(std::nullopt).rotation;
+    backend.wait();
+    CHECK(cv::norm(rotation.t() * rotation - cv::Matx33f::eye()) < 1e-5);
+    CHECK(cv::determinant(rotation) == Approx(1.0).margin(1e-5));
+}
+
+TEST_CASE("Backend reports invalid observations on wait and subsequent submissions")
+{
+    armvo::Backend backend(calibration());
+    SECTION("skipped initial frame")
+    {
+        backend.submit(std::nullopt);
+    }
+    SECTION("unpaired points")
+    {
+        backend.submit(armvo::BackendFrame{});
+        armvo::BackendFrame frame;
+        frame.currentPoints.emplace_back(100, 100);
+        frame.inlierMask = cv::Mat::ones(1, 1, CV_8U);
+        backend.submit(std::move(frame));
+    }
+    SECTION("wrong mask length")
+    {
+        backend.submit(armvo::BackendFrame{});
+        armvo::BackendFrame frame;
+        frame.currentPoints.emplace_back(100, 100);
+        frame.previousPoints.emplace_back(101, 100);
+        frame.inlierMask = cv::Mat::ones(2, 1, CV_8U);
+        backend.submit(std::move(frame));
+    }
+    CHECK_THROWS_AS(backend.wait(), std::invalid_argument);
+    CHECK_THROWS_AS(backend.submit(std::nullopt), std::invalid_argument);
 }

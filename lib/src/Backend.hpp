@@ -24,25 +24,32 @@ struct BackendFrame
 };
 
 /// @brief Processes one odometry sequence and publishes corrected camera-to-world poses.
+/// @note After a worker failure, submit() and wait() rethrow it. Create a new backend to continue.
 class Backend
 {
 public:
     /// @brief Starts a sequence with the specified camera calibration.
     explicit Backend(const CameraConfig& camera);
 
+    /// @brief Finishes pending work unless destroyed from the callback, which cancels it.
+    ~Backend();
+
     Backend(const Backend&) = delete;
     Backend& operator=(const Backend&) = delete;
 
     /// @brief Transfers an observation and returns the current pose including completed corrections.
     /// @param frame An accepted observation, or std::nullopt for a skipped output.
-    /// @pre Submit initialization first, then one frame per successful or skipped update.
-    ///      Submitted image and descriptor storage must not be modified afterwards.
+    /// @pre Start with identity motion. Keep submitted images, masks and descriptors unchanged.
+    /// @note Blocks when the queue is full.
+    /// @throws std::logic_error If called from the callback.
     Pose submit(std::optional<BackendFrame> frame);
 
     /// @brief Registers a correction callback or clears it with an empty function.
+    /// @note The worker may still call the old callback. Keep its data alive until wait() returns.
     void setTrajectoryUpdateCallback(ArmVo::TrajectoryUpdateCallback callback);
 
     /// @brief Waits for all submitted frames and callbacks and propagates any worker exception.
+    /// @throws std::logic_error If called from the callback.
     void wait();
 
 private:
