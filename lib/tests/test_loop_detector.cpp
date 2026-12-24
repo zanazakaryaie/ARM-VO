@@ -8,6 +8,7 @@
 #include <array>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <type_traits>
@@ -17,15 +18,32 @@ namespace
 {
 const cv::Mat appearance = (cv::Mat_<float>(1, 2) << 3, 4);
 
+armvo::CameraConfig makeCamera()
+{
+    armvo::CameraConfig camera;
+    camera.intrinsics = {400, 0, 280, 0, 400, 200, 0, 0, 1};
+    return camera;
+}
+
+const armvo::LoopPoseEstimator estimator(makeCamera());
+const armvo::Pose previousFromCurrent{cv::Matx33f::eye(), {0.5f, 0, 0}};
+
 struct Scene
 {
     cv::Mat image = cv::Mat::zeros(400, 560, CV_8U);
     std::vector<armvo::Keypoint> corners;
+    std::vector<armvo::LoopTrack> tracks;
+
+    std::optional<armvo::PoseConstraint> observe(armvo::LoopDetector& detector,
+                                                 const cv::Mat& descriptor = appearance) const
+    {
+        return detector.observe(descriptor, image, corners, tracks, previousFromCurrent, estimator);
+    }
 };
 
 // Give each location a repeatable, distinct patch. A permutation keeps all
 // descriptors matchable while destroying the geometry of the scene.
-Scene makeScene(bool permute = false, cv::Point shift = {})
+Scene makeScene(float cameraX = 0, bool permute = false)
 {
     Scene scene;
     std::array<int, 35> positions;
@@ -37,11 +55,16 @@ Scene makeScene(bool permute = false, cv::Point shift = {})
     cv::RNG rng(51);
     for (int i : positions)
     {
-        const int x = 55 + 72 * (i % 7) + shift.x;
-        const int y = 55 + 72 * (i / 7) + shift.y;
+        // Choose depths that give integer pixel shifts for both camera baselines.
+        const int pixelsPerMetre = 8 * (3 + i % 6);
+        const int x = 55 + 72 * (i % 7) - static_cast<int>(cameraX * pixelsPerMetre);
+        const int y = 55 + 72 * (i / 7);
         cv::Mat patch = scene.image(cv::Rect(x - 30, y - 30, 61, 61));
         rng.fill(patch, cv::RNG::UNIFORM, 0, 256);
         scene.corners.emplace_back(x, y, 1);
+        const cv::Point2f current(x, y);
+        const cv::Point2f previous(x + previousFromCurrent.translation(0) * pixelsPerMetre, y);
+        scene.tracks.push_back({previous, current});
     }
     return scene;
 }
@@ -54,69 +77,105 @@ TEST_CASE("LoopDetector transfers its frame history on move")
 
     const Scene scene = makeScene();
     armvo::LoopDetector original(0.99, 1);
-    REQUIRE_FALSE(original.observe(appearance, scene.image, scene.corners));
+    REQUIRE_FALSE(scene.observe(original));
 
     armvo::LoopDetector moved(std::move(original));
     armvo::LoopDetector detector;
     detector = std::move(moved);
-    const auto match = detector.observe(appearance, scene.image, scene.corners);
+    const auto match = scene.observe(detector);
     REQUIRE(match);
-    CHECK(match->frameIndex == 1);
-    CHECK(match->matchedFrameIndex == 0);
+    CHECK(match->to == 1);
+    CHECK(match->from == 0);
 }
 
 TEST_CASE("LoopDetector applies cosine and temporal gates before reporting a revisit")
 {
     const Scene first = makeScene();
-    const Scene revisit = makeScene(false, {5, -4});
+    const Scene revisit = makeScene(0.125f);
     armvo::LoopDetector detector(0.99, 2);
     cv::Mat input = appearance.clone();
-    REQUIRE_FALSE(detector.observe(input, first.image, first.corners));
+    REQUIRE_FALSE(detector.observe(input, first.image, first.corners, {}, {}, estimator));
     input.setTo(0); // The history owns its frame descriptors.
-    CHECK_FALSE(detector.observe(appearance, revisit.image, revisit.corners));
+    CHECK_FALSE(revisit.observe(detector));
     const cv::Mat different = (cv::Mat_<float>(1, 2) << -4, 3);
-    CHECK_FALSE(detector.observe(different, revisit.image, revisit.corners));
-    const auto match = detector.observe(2 * appearance, revisit.image, revisit.corners);
+    CHECK_FALSE(revisit.observe(detector, different));
+    const auto match = revisit.observe(detector, 2 * appearance);
     REQUIRE(match);
-    CHECK(match->frameIndex == 3);
-    CHECK(match->matchedFrameIndex == 0);
-    CHECK_FALSE(detector.observe(appearance, revisit.image, revisit.corners));
+    CHECK(match->from == 0);
+    CHECK(match->to == 3);
+    CHECK(match->type == armvo::PoseConstraint::Type::LoopClosure);
+    CHECK(cv::norm(match->relativePose.translation - cv::Matx31f(0.125f, 0, 0)) < 0.001);
+    CHECK(cv::norm(match->relativePose.rotation - cv::Matx33f::eye()) < 0.001);
+    CHECK_FALSE(revisit.observe(detector));
 }
 
 TEST_CASE("LoopDetector rejects ambiguous, concentrated, and geometrically inconsistent matches")
 {
     Scene first = makeScene();
-    Scene revisit = makeScene(true);
     armvo::LoopDetector detector(0.9, 1);
     SECTION("spatially shuffled distinctive patches")
     {
-        REQUIRE_FALSE(detector.observe(appearance, first.image, first.corners));
-        CHECK_FALSE(detector.observe(appearance, revisit.image, revisit.corners));
+        const Scene revisit = makeScene(0, true);
+        REQUIRE_FALSE(first.observe(detector));
+        CHECK_FALSE(revisit.observe(detector));
     }
     SECTION("identical BRIEF descriptors have no distinctive nearest neighbor")
     {
         first.image.setTo(127);
-        REQUIRE_FALSE(detector.observe(appearance, first.image, first.corners));
-        CHECK_FALSE(detector.observe(appearance, first.image, first.corners));
+        REQUIRE_FALSE(first.observe(detector));
+        CHECK_FALSE(first.observe(detector));
     }
     SECTION("three occupied cells supply at most nine matches")
     {
         // All 35 points fall in the first three 200 x 360 cells of the top row.
         cv::Mat large = cv::Mat::zeros(2160, 2400, CV_8U);
         first.image.copyTo(large(cv::Rect(0, 0, first.image.cols, first.image.rows)));
-        REQUIRE_FALSE(detector.observe(appearance, large, first.corners));
-        CHECK_FALSE(detector.observe(appearance, large, first.corners));
+        first.image = large;
+        REQUIRE_FALSE(first.observe(detector));
+        CHECK_FALSE(first.observe(detector));
     }
     SECTION("too few usable points including points at the border")
     {
-        REQUIRE_FALSE(detector.observe(appearance, first.image, first.corners));
+        REQUIRE_FALSE(first.observe(detector));
         first.corners.erase(first.corners.begin() + 8, first.corners.end());
         for (int i = 0; i < 30; ++i)
         {
             first.corners.emplace_back(0, i, 10);
         }
-        CHECK_FALSE(detector.observe(appearance, first.image, first.corners));
+        CHECK_FALSE(first.observe(detector));
     }
+}
+
+TEST_CASE("LoopDetector requires usable tracks for a metric revisit but can store frames without them")
+{
+    armvo::LoopDetector detector(0.99, 1);
+    const Scene first = makeScene();
+    Scene revisit = makeScene(0.125f);
+    REQUIRE_FALSE(detector.observe(appearance, first.image, first.corners, {}, {}, estimator));
+
+    SECTION("insufficient tracks")
+    {
+        revisit.tracks.resize(11);
+    }
+    SECTION("tracked pixels outside the BRIEF border")
+    {
+        for (auto& track : revisit.tracks)
+        {
+            track.current.x = 0;
+        }
+    }
+    SECTION("no parallax despite matching appearance")
+    {
+        for (auto& track : revisit.tracks)
+        {
+            track.previous = track.current;
+        }
+    }
+    CHECK_FALSE(revisit.observe(detector));
+    const auto match = first.observe(detector);
+    REQUIRE(match);
+    CHECK(match->from == 0);
+    CHECK(match->to == 2);
 }
 
 TEST_CASE("LoopDetector rejects malformed descriptors without consuming frame indices")
@@ -126,17 +185,17 @@ TEST_CASE("LoopDetector rejects malformed descriptors without consuming frame in
     CHECK_THROWS_AS(armvo::LoopDetector(0.9, 0), std::invalid_argument);
     CHECK_THROWS_AS(armvo::LoopDetector(0.9, -1), std::invalid_argument);
     armvo::LoopDetector detector(0.9, 1);
-    REQUIRE_FALSE(detector.observe(appearance, scene.image, scene.corners));
+    REQUIRE_FALSE(scene.observe(detector));
     for (cv::Mat invalid : std::vector<cv::Mat>{cv::Mat::ones(2, 1, CV_32F), cv::Mat::ones(1, 3, CV_32F),
                                                 cv::Mat::zeros(1, 2, CV_32F), cv::Mat::ones(1, 2, CV_8U),
                                                 cv::Mat(1, 2, CV_32F, cv::Scalar(std::numeric_limits<float>::quiet_NaN()))})
     {
-        CHECK_THROWS_AS(detector.observe(invalid, scene.image, scene.corners), std::invalid_argument);
+        CHECK_THROWS_AS(scene.observe(detector, invalid), std::invalid_argument);
     }
-    CHECK_THROWS_AS(detector.observe(appearance, {}, scene.corners), std::invalid_argument);
-    const auto match = detector.observe(appearance, scene.image, scene.corners);
+    CHECK_THROWS_AS(detector.observe(appearance, {}, scene.corners, {}, {}, estimator), std::invalid_argument);
+    const auto match = scene.observe(detector);
     REQUIRE(match);
-    CHECK(match->frameIndex == 1);
+    CHECK(match->to == 1);
 }
 
 TEST_CASE("LoopDetector fixes descriptor length even when the first frame has too few corners")
@@ -144,16 +203,16 @@ TEST_CASE("LoopDetector fixes descriptor length even when the first frame has to
     const Scene scene = makeScene();
     armvo::LoopDetector detector(0.99, 1);
     const cv::Mat invalid = cv::Mat::zeros(1, 3, CV_32F);
-    REQUIRE_THROWS_AS(detector.observe(invalid, scene.image, {}), std::invalid_argument);
-    REQUIRE_FALSE(detector.observe(appearance, scene.image, {}));
+    REQUIRE_THROWS_AS(detector.observe(invalid, scene.image, {}, {}, {}, estimator), std::invalid_argument);
+    REQUIRE_FALSE(detector.observe(appearance, scene.image, {}, {}, {}, estimator));
 
     const cv::Mat wider = cv::Mat::ones(1, 3, CV_32F);
-    REQUIRE_THROWS_AS(detector.observe(wider, scene.image, scene.corners), std::invalid_argument);
-    REQUIRE_FALSE(detector.observe(appearance, scene.image, scene.corners));
-    const auto match = detector.observe(appearance, scene.image, scene.corners);
+    REQUIRE_THROWS_AS(scene.observe(detector, wider), std::invalid_argument);
+    REQUIRE_FALSE(scene.observe(detector));
+    const auto match = scene.observe(detector);
     REQUIRE(match);
-    CHECK(match->frameIndex == 2);
-    CHECK(match->matchedFrameIndex == 1);
+    CHECK(match->to == 2);
+    CHECK(match->from == 1);
 }
 
 TEST_CASE("LoopDetector distinguishes an exact match from a nearly parallel descriptor")
@@ -165,22 +224,22 @@ TEST_CASE("LoopDetector distinguishes an exact match from a nearly parallel desc
     SECTION("the upper threshold rejects a near match even when geometry agrees")
     {
         armvo::LoopDetector detector(1.0, 1);
-        REQUIRE_FALSE(detector.observe(near, scene.image, scene.corners));
-        CHECK_FALSE(detector.observe(exact, scene.image, scene.corners));
+        REQUIRE_FALSE(scene.observe(detector, near));
+        CHECK_FALSE(scene.observe(detector, exact));
     }
 
     SECTION("the default threshold selects the closer of two eligible candidates")
     {
         armvo::LoopDetector detector;
-        REQUIRE_FALSE(detector.observe(near, scene.image, scene.corners));
-        REQUIRE_FALSE(detector.observe(exact, scene.image, scene.corners));
+        REQUIRE_FALSE(scene.observe(detector, near));
+        REQUIRE_FALSE(scene.observe(detector, exact));
         for (int i = 2; i <= 100; ++i)
         {
-            detector.observe({}, {}, {});
+            detector.observe({}, {}, {}, {}, {}, estimator);
         }
-        const auto match = detector.observe(exact, scene.image, scene.corners);
+        const auto match = scene.observe(detector, exact);
         REQUIRE(match);
-        CHECK(match->matchedFrameIndex == 1);
+        CHECK(match->from == 1);
     }
 }
 
@@ -189,54 +248,59 @@ TEST_CASE("LoopDetector accepts identical descriptors at the upper cosine thresh
     const Scene scene = makeScene();
     armvo::LoopDetector detector(1.0, 1);
     const cv::Mat embedding = cv::Mat::ones(1, 3, CV_32F);
-    CHECK_FALSE(detector.observe(embedding, scene.image, scene.corners));
+    CHECK_FALSE(scene.observe(detector, embedding));
     // Even a very small positive scale preserves the cosine.
     const cv::Mat scaled(1, 3, CV_32F, cv::Scalar(1.e-30));
-    REQUIRE(detector.observe(scaled, scene.image, scene.corners));
+    REQUIRE(scene.observe(detector, scaled));
 }
 
 TEST_CASE("LoopDetector can verify the first stored frame after a skipped observation")
 {
     const Scene scene = makeScene();
     armvo::LoopDetector detector(0.99, 2);
-    REQUIRE_FALSE(detector.observe(appearance, scene.image, scene.corners));
-    CHECK_FALSE(detector.observe({}, {}, {}));
-    const auto match = detector.observe(appearance, scene.image, scene.corners);
+    REQUIRE_FALSE(scene.observe(detector));
+    CHECK_FALSE(detector.observe({}, {}, {}, {}, {}, estimator));
+    const auto match = scene.observe(detector);
     REQUIRE(match);
-    CHECK(match->frameIndex == 2);
-    CHECK(match->matchedFrameIndex == 0);
+    CHECK(match->to == 2);
+    CHECK(match->from == 0);
 }
 
 TEST_CASE("LoopDetector initializes on the first non-skipped frame and requires a fixed resolution")
 {
     armvo::LoopDetector detector(0.99, 1);
     const Scene scene = makeScene();
-    REQUIRE_FALSE(detector.observe({}, {}, {}));
-    REQUIRE_FALSE(detector.observe(appearance, scene.image, scene.corners));
+    REQUIRE_FALSE(detector.observe({}, {}, {}, {}, {}, estimator));
+    REQUIRE_FALSE(scene.observe(detector));
     const cv::Mat resized = cv::Mat::zeros(480, 640, CV_8U);
-    CHECK_THROWS_AS(detector.observe(appearance, resized, scene.corners), std::invalid_argument);
-    const auto match = detector.observe(appearance, scene.image, scene.corners);
+    CHECK_THROWS_AS(detector.observe(appearance, resized, scene.corners, {}, {}, estimator), std::invalid_argument);
+    const auto match = scene.observe(detector);
     REQUIRE(match);
-    CHECK(match->frameIndex == 2);
-    CHECK(match->matchedFrameIndex == 1);
+    CHECK(match->to == 2);
+    CHECK(match->from == 1);
 }
 
 TEST_CASE("LoopDetector verifies a revisit after the camera buffer is overwritten")
 {
     armvo::LoopDetector detector;
     Scene first = makeScene();
-    REQUIRE_FALSE(detector.observe(appearance, first.image, first.corners));
+    REQUIRE_FALSE(first.observe(detector));
     first.image.setTo(0);
     first.corners.clear();
     for (int i = 1; i < 100; ++i)
     {
-        CHECK_FALSE(detector.observe({}, {}, {}));
+        CHECK_FALSE(detector.observe({}, {}, {}, {}, {}, estimator));
     }
-    const Scene revisit = makeScene(false, {5, -4});
-    const auto match = detector.observe(appearance, revisit.image, revisit.corners);
+    Scene revisit = makeScene(0.125f);
+    // Fresh corners can differ from the tracked pixels used for matching.
+    for (auto& corner : revisit.corners)
+    {
+        corner.x += 16;
+    }
+    const auto match = revisit.observe(detector);
     REQUIRE(match);
-    CHECK(match->frameIndex == 100);
-    CHECK(match->matchedFrameIndex == 0);
+    CHECK(match->to == 100);
+    CHECK(match->from == 0);
 }
 
 TEST_CASE("Fixed-orientation BRIEF matches the OpenCV 32-byte pattern on a strided image")

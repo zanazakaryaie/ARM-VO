@@ -4,9 +4,11 @@
 #include <opencv2/imgproc.hpp>
 
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <vector>
 
+#include "SemanticSegmentorBase.hpp"
 #include "SemanticSegmentorFactory.hpp"
 
 namespace
@@ -124,6 +126,10 @@ TEST_CASE("SemanticSegmentor returns an empty map for non-contiguous frames")
     const cv::Mat segmentationMap = segmentor().segment(roi, armvo::PixelFormat::Gray);
 
     CHECK(segmentationMap.empty());
+
+    cv::Mat descriptor = cv::Mat::ones(1, 64, CV_32F);
+    CHECK(segmentor().segment(roi, armvo::PixelFormat::Gray, descriptor).empty());
+    CHECK(descriptor.empty());
 }
 
 TEST_CASE("SemanticSegmentor segments continuous frames")
@@ -156,5 +162,66 @@ TEST_CASE("SemanticSegmentor segments continuous frames")
         const cv::Mat segmentationMap = segmentor().segment(frame, armvo::PixelFormat::RGB);
 
         checkSegmentationMap(segmentationMap, frame.size());
+    }
+}
+
+TEST_CASE("SemanticSegmentor extracts a comparable descriptor with the label map")
+{
+    const cv::Mat frame = makeBgrFrame();
+    cv::Mat first;
+    const cv::Mat labels = segmentor().segment(frame, armvo::PixelFormat::BGR, first);
+    checkSegmentationMap(labels, frame.size());
+    REQUIRE(first.type() == CV_32F);
+    REQUIRE(first.rows == 1);
+    REQUIRE(first.cols == 64);
+    CHECK(cv::norm(first) == Approx(1.0).margin(1e-5));
+    CHECK(cv::norm(labels, segmentor().segment(frame, armvo::PixelFormat::BGR), cv::NORM_INF) == 0);
+
+    const cv::Mat saved = first.clone();
+    cv::Mat same;
+    REQUIRE_FALSE(segmentor().segment(makeRgbFrame(), armvo::PixelFormat::RGB, same).empty());
+    CHECK(first.dot(same) == Approx(1.0).margin(1e-5));
+
+    cv::Mat other;
+    REQUIRE_FALSE(segmentor().segment(makeGrayFrame(), armvo::PixelFormat::Gray, other).empty());
+    CHECK(cv::norm(other) == Approx(1.0).margin(1e-5));
+    CHECK(first.dot(other) < 0.9999);
+    CHECK(cv::norm(first, saved, cv::NORM_INF) == 0);
+}
+
+TEST_CASE("A valid segmentation map survives a missing or invalid optional descriptor")
+{
+    class Segmentor final : public armvo::SemanticSegmentorBase
+    {
+    public:
+        cv::Mat output;
+
+        bool runsOnCoProcessor() override
+        {
+            return false;
+        }
+
+        cv::Mat segmentImpl(const cv::Mat& labels, armvo::PixelFormat, cv::Mat* descriptor) override
+        {
+            if (descriptor)
+            {
+                *descriptor = output;
+            }
+            return labels;
+        }
+    };
+
+    Segmentor model;
+    const cv::Mat labels = cv::Mat::ones(4, 5, CV_8U);
+    const std::vector<cv::Mat> invalid{
+        {}, cv::Mat::zeros(1, 64, CV_32F), cv::Mat::ones(1, 63, CV_32F),
+        cv::Mat(1, 64, CV_32F, cv::Scalar(std::numeric_limits<float>::quiet_NaN()))};
+    for (const auto& raw : invalid)
+    {
+        model.output = raw;
+        cv::Mat descriptor = cv::Mat::ones(1, 64, CV_32F);
+        const cv::Mat result = model.segment(labels, armvo::PixelFormat::Gray, descriptor);
+        CHECK(result.data == labels.data);
+        CHECK(descriptor.empty());
     }
 }

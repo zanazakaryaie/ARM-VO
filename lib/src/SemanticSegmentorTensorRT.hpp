@@ -20,10 +20,9 @@ public:
     /// @copydoc ISemanticSegmentor::runsOnCoProcessor()
     bool runsOnCoProcessor() override;
 
-    /// @copydoc ISemanticSegmentor::segment()
-    cv::Mat segment(const cv::Mat& frame, PixelFormat pixelFormat) override;
-
 private:
+    cv::Mat segmentImpl(const cv::Mat& frame, PixelFormat pixelFormat, cv::Mat* descriptor) override;
+
     class Impl;
     std::shared_ptr<Impl> mImpl;
 };

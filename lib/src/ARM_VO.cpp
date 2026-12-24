@@ -56,6 +56,20 @@ public:
         mTemporalScaleFilter = std::make_unique<TemporalScaleFilter>(config.camera.fps, config.maxVehicleSpeed);
     }
 
+    cv::Mat segment(const cv::Mat& frame)
+    {
+        return mSemanticSegmentor->segment(frame, mConfig.camera.pixelFormat);
+    }
+
+    std::future<cv::Mat> startSegmentation(const cv::Mat& frame)
+    {
+        if (!mSemanticSegmentor->runsOnCoProcessor())
+        {
+            return {};
+        }
+        return std::async(std::launch::async, &Impl::segment, this, std::cref(frame));
+    }
+
     Status initialize(const cv::Mat& frame, Pose& pose)
     {
         this->isInitialized = false; // so that update won't work if re-initializing fails
@@ -65,11 +79,7 @@ public:
             return Status::INVALID_FRAME;
         }
 
-        std::future<cv::Mat> segmentationHandle;
-        if (mSemanticSegmentor->runsOnCoProcessor())
-        {
-            segmentationHandle = std::async(std::launch::async, &ISemanticSegmentor::segment, mSemanticSegmentor.get(), std::cref(frame), mConfig.camera.pixelFormat);
-        }
+        auto segmentationHandle = startSegmentation(frame);
 
         cv::Mat src = convertToGray(frame);
         mCameraResolution = src.size();
@@ -83,15 +93,7 @@ public:
         mKeypointTracker->setPreviousFrame(src);
         mImageCells = std::make_unique<NonOverlappingGrid>(src.rows, src.cols, mConfig.keypointDetector.numberOfImageGridRows, mConfig.keypointDetector.numberOfImageGridCols);
 
-        cv::Mat segmentationMap;
-        if (mSemanticSegmentor->runsOnCoProcessor())
-        {
-            segmentationMap = segmentationHandle.get();
-        }
-        else
-        {
-            segmentationMap = mSemanticSegmentor->segment(frame, mConfig.camera.pixelFormat);
-        }
+        cv::Mat segmentationMap = segmentationHandle.valid() ? segmentationHandle.get() : segment(frame);
 
         if (segmentationMap.empty())
         {
@@ -129,11 +131,7 @@ public:
             return Status::INVALID_FRAME;
         }
 
-        std::future<cv::Mat> segmentationHandle;
-        if (mSemanticSegmentor->runsOnCoProcessor())
-        {
-            segmentationHandle = std::async(std::launch::async, &ISemanticSegmentor::segment, mSemanticSegmentor.get(), std::cref(frame), mConfig.camera.pixelFormat);
-        }
+        auto segmentationHandle = startSegmentation(frame);
 
         cv::Mat currentFrame = convertToGray(frame);
 
@@ -199,15 +197,7 @@ public:
             return Status::NOT_ENOUGH_KEYPOINTS;
         }
 
-        cv::Mat segmentationMap;
-        if (mSemanticSegmentor->runsOnCoProcessor())
-        {
-            segmentationMap = segmentationHandle.get();
-        }
-        else
-        {
-            segmentationMap = mSemanticSegmentor->segment(frame, mConfig.camera.pixelFormat);
-        }
+        cv::Mat segmentationMap = segmentationHandle.valid() ? segmentationHandle.get() : segment(frame);
 
         if (segmentationMap.empty())
         {
