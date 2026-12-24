@@ -1,6 +1,7 @@
 #pragma once
 
 #include "KeypointDetector.hpp"
+#include "LoopPoseEstimator.hpp"
 
 #include <cstddef>
 #include <memory>
@@ -41,6 +42,15 @@ public:
     ///                               or if the frame resolution changes.
     std::optional<LoopMatch> observe(const cv::Mat& descriptor, const cv::Mat& gray,
                                      const std::vector<Keypoint>& corners);
+
+    /// @brief Observes a frame and reports only revisits with reliable metric motion.
+    /// @param tracks Consecutive-frame tracks ending in this image, empty on initialization.
+    /// @param previousFromCurrent Metric transform to the preceding accepted camera.
+    /// @return The first reliable constraint in a consecutive run of matches.
+    std::optional<PoseConstraint> observe(const cv::Mat& descriptor, const cv::Mat& gray,
+                                          const std::vector<Keypoint>& corners,
+                                          const std::vector<LoopTrack>& tracks, const Pose& previousFromCurrent,
+                                          const LoopPoseEstimator& estimator);
 
 private:
     class Impl;
