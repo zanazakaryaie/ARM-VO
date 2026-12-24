@@ -8,6 +8,7 @@
 #include <gtsam/slam/BetweenFactor.h>
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <stdexcept>
 
@@ -144,20 +145,28 @@ PoseConstraint::PoseConstraint(std::size_t from, std::size_t to, const Pose& rel
     validatePose(relativePose);
 }
 
-std::vector<Pose> PoseGraphOptimizer::run(const std::vector<Pose>& initial,
-                                          const std::vector<PoseConstraint>& constraints)
+std::size_t PoseGraphOptimizer::run(std::vector<Pose>& poses, const std::vector<PoseConstraint>& constraints,
+                                    bool fullGraph)
 {
-    return optimize(initial, constraints, 0, 0);
-}
+    if (fullGraph)
+    {
+        poses = optimize(poses, constraints, 0, 0);
+        return 0;
+    }
 
-std::size_t PoseGraphOptimizer::optimizeLoop(std::vector<Pose>& poses,
-                                             const std::vector<PoseConstraint>& constraints)
-{
     if (poses.empty() || constraints.empty() || constraints.back().type != PoseConstraint::Type::LoopClosure ||
         constraints.back().to != poses.size() - 1 || constraints.back().from >= constraints.back().to)
     {
         throw std::invalid_argument("Expected a forward loop to the latest pose");
     }
+
+#ifndef NDEBUG
+    for (std::size_t i = 0; i < constraints.size(); ++i)
+    {
+        assert(constraints[i].from < constraints[i].to);
+        assert(i == 0 || constraints[i - 1].to <= constraints[i].to);
+    }
+#endif
 
     // A crossing loop couples the two sides of the anchor. Moving the anchor back
     // can expose another crossing, so scan in descending destination order.

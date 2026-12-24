@@ -8,6 +8,7 @@
 namespace armvo
 {
 
+// TODO: investigate float for stddevs and uint8_t for Type.
 /// Metric rigid transform mapping points in camera 'to' into camera 'from'.
 /// For camera-to-world poses the prediction is inverse(worldFrom) * worldTo.
 struct PoseConstraint
@@ -32,19 +33,16 @@ struct PoseConstraint
 class PoseGraphOptimizer
 {
 public:
-    /// Refines camera-to-world poses using relative odometry and loop measurements.
-    /// The first pose is fixed. All vertices must be connected to it.
-    /// Throws std::invalid_argument for malformed graphs or non-rigid poses.
+    /// @brief Refines camera-to-world poses in place, leaving them unchanged on failure.
+    /// @param fullGraph Optimize the entire connected graph with pose zero fixed.
+    ///        By default, optimize only the newest loop and overlapping loops.
+    /// @pre Partial optimization requires forward constraints in nondecreasing destination
+    ///      order, ending with a loop to the latest pose. Apply earlier loops first.
+    /// @return Index of the fixed anchor, or zero for a full solve. Only later poses may change.
+    /// @throws std::invalid_argument If the selected graph or its poses are invalid.
     /// @throws std::domain_error If the optimizer cannot produce a finite solution.
-    static std::vector<Pose> run(const std::vector<Pose>& initial,
-                                 const std::vector<PoseConstraint>& constraints);
-
-    /// @brief Applies the newest loop and any overlapping loops to an odometry trajectory.
-    /// @pre Append forward constraints in order of destination, ending with a loop to
-    ///      the latest pose. Earlier loops must already have been applied.
-    /// @return Index of the fixed anchor. Only poses after it may change.
-    static std::size_t optimizeLoop(std::vector<Pose>& poses,
-                                    const std::vector<PoseConstraint>& constraints);
+    static std::size_t run(std::vector<Pose>& poses, const std::vector<PoseConstraint>& constraints,
+                           bool fullGraph = false);
 };
 
 } // namespace armvo

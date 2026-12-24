@@ -20,12 +20,13 @@ armvo::Pose at(double x)
 
 TEST_CASE("Pose graph distributes a metric loop correction according to measurement weights")
 {
-    const std::vector<armvo::Pose> initial{at(10), at(11), at(12)};
+    std::vector<armvo::Pose> result{at(10), at(11), at(12)};
     // Equal odometry variances and four times as much information on the loop.
-    const auto result = armvo::PoseGraphOptimizer::run(initial, {
-        {0, 1, at(1)}, {1, 2, at(1)}, {0, 2, at(1.1), 0.5, 1}});
+    const std::vector<armvo::PoseConstraint> edges{
+        {0, 1, at(1)}, {1, 2, at(1)}, {0, 2, at(1.1), 0.5, 1}};
+    REQUIRE(armvo::PoseGraphOptimizer::run(result, edges, true) == 0);
     REQUIRE(result.size() == 3);
-    CHECK(result[0].translation == initial[0].translation);
+    CHECK(result[0].translation == at(10).translation);
     CHECK(result[1].translation(0) == Approx(10.6).margin(1e-4));
     CHECK(result[2].translation(0) == Approx(11.2).margin(1e-4));
 }
@@ -36,8 +37,9 @@ TEST_CASE("Pose graph recovers camera-to-world rotations and translations with r
     const cv::Affine3d b = a * cv::Affine3d(cv::Vec3d(-0.2, 0, 0.4), {1, 2, 3});
     const cv::Affine3d c = b * cv::Affine3d(cv::Vec3d(0.1, 0.5, 0), {2, -1, 1});
     const std::vector<armvo::PoseConstraint> edges{
-        {1, 0, pose(b.inv()*a)}, {1, 2, pose(b.inv()*c)}, {0, 2, pose(a.inv()*c)}};
-    const auto result = armvo::PoseGraphOptimizer::run({pose(a), pose(a), pose(b)}, edges);
+        {1, 2, pose(b.inv()*c)}, {1, 0, pose(b.inv()*a)}, {0, 2, pose(a.inv()*c)}};
+    std::vector<armvo::Pose> result{pose(a), pose(a), pose(b)};
+    REQUIRE(armvo::PoseGraphOptimizer::run(result, edges, true) == 0);
     REQUIRE(result.size() == 3);
     CHECK(result[0].rotation == pose(a).rotation);
     CHECK(cv::norm(result[1].rotation - pose(b).rotation) < 1e-4);
@@ -48,17 +50,28 @@ TEST_CASE("Pose graph recovers camera-to-world rotations and translations with r
 
 TEST_CASE("Pose graph handles trivial graphs and rejects invalid measurements")
 {
-    CHECK(armvo::PoseGraphOptimizer::run({}, {}).empty());
-    REQUIRE(armvo::PoseGraphOptimizer::run({at(4)}, {}).front().translation == at(4).translation);
-    CHECK_THROWS_AS(armvo::PoseGraphOptimizer::run({at(0), at(1)}, {}), std::invalid_argument);
-    CHECK_THROWS_AS(armvo::PoseGraphOptimizer::run({at(0)}, {{0, 1, at(1)}}), std::invalid_argument);
-    CHECK_THROWS_AS(armvo::PoseGraphOptimizer::run({at(0)}, {{0, 0, at(1)}}), std::invalid_argument);
-    CHECK_THROWS_AS(armvo::PoseGraphOptimizer::run({at(0), at(1)}, {{0, 1, at(1), 0, 1}}), std::invalid_argument);
-    CHECK_THROWS_AS(armvo::PoseGraphOptimizer::run({at(std::numeric_limits<double>::quiet_NaN())}, {}), std::invalid_argument);
-    CHECK_THROWS_AS(armvo::PoseGraphOptimizer::run({at(0), at(1)}, {{0, 1, at(2), 1e-200, 1}}), std::domain_error);
-    auto invalid = at(0);
-    invalid.rotation(0,0) = -1;
-    CHECK_THROWS_AS(armvo::PoseGraphOptimizer::run({invalid}, {}), std::invalid_argument);
+    using armvo::PoseGraphOptimizer;
+    std::vector<armvo::Pose> poses;
+    CHECK(PoseGraphOptimizer::run(poses, {}, true) == 0);
+    CHECK(poses.empty());
+    poses.push_back(at(4));
+    CHECK(PoseGraphOptimizer::run(poses, {}, true) == 0);
+    REQUIRE(poses.size() == 1);
+    CHECK(poses.front().translation == at(4).translation);
+    CHECK_THROWS_AS(PoseGraphOptimizer::run(poses, {{0, 1, at(1)}}, true), std::invalid_argument);
+    CHECK_THROWS_AS(PoseGraphOptimizer::run(poses, {{0, 0, at(1)}}, true), std::invalid_argument);
+    poses.front() = at(std::numeric_limits<double>::quiet_NaN());
+    CHECK_THROWS_AS(PoseGraphOptimizer::run(poses, {}, true), std::invalid_argument);
+    poses.front() = at(0);
+    poses.front().rotation(0,0) = -1;
+    CHECK_THROWS_AS(PoseGraphOptimizer::run(poses, {}, true), std::invalid_argument);
+
+    poses = {at(0), at(1)};
+    CHECK_THROWS_AS(PoseGraphOptimizer::run(poses, {}, true), std::invalid_argument);
+    CHECK_THROWS_AS(PoseGraphOptimizer::run(poses, {{0, 1, at(1), 0, 1}}, true), std::invalid_argument);
+    CHECK_THROWS_AS(PoseGraphOptimizer::run(poses, {{0, 1, at(2), 1e-200, 1}}, true), std::domain_error);
+    REQUIRE(poses.size() == 2);
+    CHECK(poses.back().translation == at(1).translation);
 }
 
 TEST_CASE("Adding a loop corrects the interior of a drifting odometry chain")
@@ -74,10 +87,11 @@ TEST_CASE("Adding a loop corrects the interior of a drifting odometry chain")
             edges.push_back({i - 1, i, at(1)});
         }
     }
-    const auto odometry = armvo::PoseGraphOptimizer::run(initial, edges);
-    CHECK(odometry.back().translation == initial.back().translation);
+    auto corrected = initial;
+    armvo::PoseGraphOptimizer::run(corrected, edges, true);
+    CHECK(corrected.back().translation == initial.back().translation);
     edges.push_back({0, last, at(40), 0.1, 1});
-    const auto corrected = armvo::PoseGraphOptimizer::run(initial, edges);
+    armvo::PoseGraphOptimizer::run(corrected, edges, true);
     CHECK(corrected.front().translation == initial.front().translation);
     CHECK(corrected[last / 2].translation(0) == Approx(20).margin(0.01));
     CHECK(corrected.back().translation(0) == Approx(40).margin(0.01));
@@ -108,8 +122,9 @@ TEST_CASE("Partial loop optimization agrees with a full solve and leaves the pre
         edges.emplace_back(from, to, pose(measurement), 0.08, 0.005, PoseConstraint::Type::LoopClosure);
 
         const auto before = poses;
-        const auto reference = PoseGraphOptimizer::run(poses, edges);
-        REQUIRE(PoseGraphOptimizer::optimizeLoop(poses, edges) == expectedAnchor);
+        auto reference = poses;
+        REQUIRE(PoseGraphOptimizer::run(reference, edges, true) == 0);
+        REQUIRE(PoseGraphOptimizer::run(poses, edges) == expectedAnchor);
         REQUIRE(poses.size() == before.size());
         CHECK(cv::norm(poses.back().translation - before.back().translation) > 1e-3);
         for (std::size_t i = 0; i < poses.size(); ++i)
@@ -130,6 +145,12 @@ TEST_CASE("Partial loop optimization agrees with a full solve and leaves the pre
         closeLoop(2, 7, 2);
         closeLoop(9, 14, 9);
         closeLoop(14, 19, 14);
+    }
+    SECTION("a later loop reconnects two previously independent regions")
+    {
+        closeLoop(2, 7, 2);
+        closeLoop(9, 14, 9);
+        closeLoop(5, 17, 2);
     }
     SECTION("a chain of overlapping loops reaches back through two earlier closures")
     {
@@ -154,9 +175,9 @@ TEST_CASE("A failed partial solve preserves the trajectory")
     using armvo::PoseGraphOptimizer;
     std::vector<armvo::Pose> poses{at(0), at(1), at(2)};
     std::vector<armvo::PoseConstraint> edges{{0, 1, at(1)}, {1, 2, at(1)}};
-    CHECK_THROWS_AS(PoseGraphOptimizer::optimizeLoop(poses, edges), std::invalid_argument);
+    CHECK_THROWS_AS(PoseGraphOptimizer::run(poses, edges), std::invalid_argument);
     edges.emplace_back(1, 2, at(2), 1e-200, 1, armvo::PoseConstraint::Type::LoopClosure);
-    CHECK_THROWS_AS(PoseGraphOptimizer::optimizeLoop(poses, edges), std::domain_error);
+    CHECK_THROWS_AS(PoseGraphOptimizer::run(poses, edges), std::domain_error);
     for (std::size_t i = 0; i < poses.size(); ++i)
     {
         CHECK(poses[i].translation == at(i).translation);
@@ -197,10 +218,10 @@ TEST_CASE("Pose graph agrees with GTSAM on a noisy 3D trajectory with weighted l
         return p;
     };
 
-    std::vector<armvo::Pose> initial;
+    std::vector<armvo::Pose> optimized;
     for (const auto& node : fixture["initial"])
     {
-        initial.push_back(readPose(node));
+        optimized.push_back(readPose(node));
     }
     std::vector<armvo::PoseConstraint> edges;
     for (const auto& e : fixture["edges"])
@@ -208,7 +229,7 @@ TEST_CASE("Pose graph agrees with GTSAM on a noisy 3D trajectory with weighted l
         edges.emplace_back(int(e["a"]), int(e["b"]), readPose(e["measurement"]),
                            double(e["ts"]), double(e["rs"]));
     }
-    const auto optimized = armvo::PoseGraphOptimizer::run(initial, edges);
+    armvo::PoseGraphOptimizer::run(optimized, edges, true);
     REQUIRE(optimized.size() == 10);
     REQUIRE(optimized.size() == fixture["expected"].size());
     double maxMeters = 0, maxRadians = 0;
@@ -240,17 +261,19 @@ TEST_CASE("Robust loop edges limit false corrections while allowing genuine drif
     SECTION("a plausible two-metre drift is corrected despite a large initial normalized error")
     {
         edges.emplace_back(0, last, at(98), 0.15, 0.01, Type::LoopClosure);
-        const auto optimized = armvo::PoseGraphOptimizer::run(initial, edges);
-        CHECK(optimized.back().translation(0) == Approx(98).margin(0.25));
+        armvo::PoseGraphOptimizer::run(initial, edges);
+        CHECK(initial.back().translation(0) == Approx(98).margin(0.25));
     }
 
     SECTION("one grossly inconsistent loop has much less influence than a Gaussian measurement")
     {
         edges.emplace_back(0, last, at(10), 0.15, 0.01, Type::LoopClosure);
-        const auto robust = armvo::PoseGraphOptimizer::run(initial, edges);
+        auto robust = initial;
+        armvo::PoseGraphOptimizer::run(robust, edges);
         edges.pop_back();
         edges.emplace_back(0, last, at(10), 0.15, 0.01, Type::Odometry);
-        const auto gaussian = armvo::PoseGraphOptimizer::run(initial, edges);
+        auto gaussian = initial;
+        armvo::PoseGraphOptimizer::run(gaussian, edges, true);
         const double robustError = cv::norm(robust.back().translation - initial.back().translation);
         const double gaussianError = cv::norm(gaussian.back().translation - initial.back().translation);
         CHECK(robustError < 0.1 * gaussianError);

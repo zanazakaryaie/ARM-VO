@@ -16,8 +16,12 @@ struct MotionUncertainty
 };
 
 /// @brief Estimates odometry uncertainty from paired undistorted pixels and a metric motion.
+/// @param inverseIntrinsics Inverse camera matrix shared by both views.
 /// @param targetFromSource Transform mapping source camera coordinates into the target camera.
 /// @param mask Contiguous byte mask with one entry per pair, nonzero for inliers.
+/// @return Approximate per-axis standard deviations for weighting odometry constraints.
+/// @note Rotation and direction use local Sampson residual sensitivity. Metric scale
+///       is assumed independent with 5% relative uncertainty. Correlations are omitted.
 /// @note Pass empty point sets for motion-only observations without visual evidence.
 MotionUncertainty estimateMotionUncertainty(const cv::Matx33d& inverseIntrinsics, const Pose& targetFromSource,
                                             const std::vector<cv::Point2f>& source,
@@ -44,11 +48,6 @@ cv::Matx33f estimateHomographyMatrix(const std::vector<cv::Point2f>& points1, co
 cv::Matx33f estimateHomographyMatrixWithInliers(const std::vector<cv::Point2f>& points1,
                                                 const std::vector<cv::Point2f>& points2,
                                                 std::vector<uchar>& mask, bool accurate);
-
-/// @brief Computes squared Sampson residuals for a homography and corresponding points
-std::vector<float> sampsonDistanceSquaredH(const cv::Matx33f& homographyMatrix,
-                                           const std::vector<cv::Point2f>& points0,
-                                           const std::vector<cv::Point2f>& points1);
 
 /// @brief Undistorts image points and maps them back into pixel coordinates
 /// @param points Distorted image points
