@@ -176,6 +176,12 @@ TEST_CASE("A failed partial solve preserves the trajectory")
     std::vector<armvo::Pose> poses{at(0), at(1), at(2)};
     std::vector<armvo::PoseConstraint> edges{{0, 1, at(1)}, {1, 2, at(1)}};
     CHECK_THROWS_AS(PoseGraphOptimizer::run(poses, edges), std::invalid_argument);
+
+    // The loop reaches the latest pose but leaves pose 1 disconnected.
+    const std::vector<armvo::PoseConstraint> disconnected{
+        {0, 2, at(2), 1, 1, armvo::PoseConstraint::Type::LoopClosure}};
+    CHECK_THROWS_AS(PoseGraphOptimizer::run(poses, disconnected), std::invalid_argument);
+
     edges.emplace_back(1, 2, at(2), 1e-200, 1, armvo::PoseConstraint::Type::LoopClosure);
     CHECK_THROWS_AS(PoseGraphOptimizer::run(poses, edges), std::domain_error);
     for (std::size_t i = 0; i < poses.size(); ++i)
