@@ -1,7 +1,9 @@
 #include "Backend.hpp"
 
+#include "Geometry.hpp"
 #include "LoopDetector.hpp"
 
+#include <algorithm>
 #include <array>
 #include <condition_variable>
 #include <deque>
@@ -11,15 +13,14 @@
 #include <thread>
 #include <utility>
 
+#include <opencv2/core.hpp>
+
 namespace armvo
 {
 
 namespace
 {
 constexpr std::size_t queueCapacity = 4;
-// Per-step odometry noise in metres and radians.
-constexpr double translationStdDev = 0.05;
-constexpr double rotationStdDev = 0.003;
 
 Pose compose(const Pose& worldFromPrevious, const Pose& previousFromCurrent)
 {
@@ -32,13 +33,14 @@ class Backend::Impl
 {
     LoopDetector mDetector;
     LoopPoseEstimator mEstimator;
+    const cv::Matx33d mInverseIntrinsics;
     std::vector<Pose> mPoses;
     std::vector<PoseConstraint> mConstraints;
     std::vector<std::size_t> mFrameToVertex;
 
     std::mutex mMutex;
     std::condition_variable mChanged;
-    std::deque<BackendFrame> mQueue;
+    std::deque<std::optional<BackendFrame>> mQueue;
     Pose mLatest{cv::Matx33f::eye(), cv::Matx31f::zeros()};
     std::shared_ptr<ArmVo::TrajectoryUpdateCallback> mCallback;
     std::exception_ptr mFailure;
@@ -48,7 +50,7 @@ class Backend::Impl
 
 public:
     explicit Impl(const CameraConfig& camera)
-        : mEstimator(camera), mWorker(&Impl::run, this)
+        : mEstimator(camera), mInverseIntrinsics(cv::Matx33d(camera.intrinsics).inv()), mWorker(&Impl::run, this)
     {
     }
 
@@ -62,15 +64,15 @@ public:
         mWorker.join();
     }
 
-    Pose submit(BackendFrame frame)
+    Pose submit(std::optional<BackendFrame> frame)
     {
         std::unique_lock lock(mMutex);
         mChanged.wait(lock, [this] { return mQueue.size() < queueCapacity || mFailure; });
         checkFailure();
         mQueue.push_back(std::move(frame));
-        if (!mQueue.back().descriptor.empty())
+        if (mQueue.back())
         {
-            mLatest = compose(mLatest, mQueue.back().previousFromCurrent);
+            mLatest = compose(mLatest, mQueue.back()->previousFromCurrent);
         }
         mChanged.notify_all();
         return mLatest;
@@ -109,7 +111,7 @@ private:
         {
             for (;;)
             {
-                BackendFrame frame;
+                std::optional<BackendFrame> frame;
                 {
                     std::unique_lock lock(mMutex);
                     mBusy = false;
@@ -135,9 +137,9 @@ private:
         }
     }
 
-    void process(const BackendFrame& frame)
+    void process(const std::optional<BackendFrame>& observation)
     {
-        if (frame.descriptor.empty())
+        if (!observation)
         {
             if (mPoses.empty())
             {
@@ -145,10 +147,12 @@ private:
             }
             // A skipped output repeats the preceding pose, even after optimization.
             mFrameToVertex.push_back(mPoses.size() - 1);
-            mDetector.observe({}, {}, {});
             return;
         }
 
+        // The detector and graph both count accepted poses, including motion-only
+        // observations. Only mFrameToVertex also counts skipped outputs.
+        const auto& frame = *observation;
         const auto vertex = mPoses.size();
         mFrameToVertex.push_back(vertex);
         if (vertex == 0)
@@ -157,8 +161,11 @@ private:
         }
         else
         {
+            // The graph stores the inverse of the frontend motion, so swap the pixel pairs too.
+            const auto noise = estimateMotionUncertainty(mInverseIntrinsics, frame.previousFromCurrent,
+                                                         frame.currentPoints, frame.previousPoints, frame.inlierMask);
             mConstraints.emplace_back(vertex - 1, vertex, frame.previousFromCurrent,
-                                      translationStdDev, rotationStdDev);
+                                      noise.translationStdDev, noise.rotationStdDev);
             mPoses.push_back(compose(mPoses.back(), frame.previousFromCurrent));
         }
 
@@ -168,13 +175,22 @@ private:
         {
             return;
         }
-        mConstraints.emplace_back(mFrameToVertex[loop->from], vertex, loop->relativePose,
-                                  loop->translationStdDev, loop->rotationStdDev);
-        mPoses = PoseGraphOptimizer::run(mPoses, mConstraints);
-        publish();
+        mConstraints.push_back(*loop);
+        std::size_t anchor;
+        try
+        {
+            anchor = PoseGraphOptimizer::optimizeLoop(mPoses, mConstraints);
+        }
+        catch (const std::domain_error&)
+        {
+            // Keep the odometry chain and discard just the failed loop measurement.
+            mConstraints.pop_back();
+            return;
+        }
+        publish(anchor);
     }
 
-    void publish()
+    void publish(std::size_t anchor)
     {
         std::shared_ptr<ArmVo::TrajectoryUpdateCallback> callback;
         std::array<Pose, queueCapacity> tail;
@@ -187,23 +203,26 @@ private:
             mLatest = mPoses.back();
             for (const auto& pending : mQueue)
             {
-                if (!pending.descriptor.empty())
+                if (pending)
                 {
-                    mLatest = compose(mLatest, pending.previousFromCurrent);
+                    mLatest = compose(mLatest, pending->previousFromCurrent);
                 }
                 tail[count++] = mLatest;
             }
         }
         if (callback)
         {
+            // Skipped outputs sharing the fixed anchor are unchanged too.
+            const auto first = std::upper_bound(mFrameToVertex.begin(), mFrameToVertex.end(), anchor);
+            const auto start = static_cast<std::size_t>(first - mFrameToVertex.begin());
             std::vector<Pose> trajectory;
-            trajectory.reserve(mFrameToVertex.size() + count);
-            for (auto vertex : mFrameToVertex)
+            trajectory.reserve(mFrameToVertex.size() - start + count);
+            for (auto it = first; it != mFrameToVertex.end(); ++it)
             {
-                trajectory.push_back(mPoses[vertex]);
+                trajectory.push_back(mPoses[*it]);
             }
             trajectory.insert(trajectory.end(), tail.begin(), tail.begin() + count);
-            (*callback)(trajectory, 0);
+            (*callback)(trajectory, start);
         }
     }
 };
@@ -213,7 +232,7 @@ Backend::Backend(const CameraConfig& camera)
 {
 }
 
-Pose Backend::submit(BackendFrame frame)
+Pose Backend::submit(std::optional<BackendFrame> frame)
 {
     return mImpl->submit(std::move(frame));
 }

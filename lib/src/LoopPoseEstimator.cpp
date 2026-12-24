@@ -109,6 +109,25 @@ public:
             return std::nullopt;
         }
 
+        const auto correspondenceCount = objects.size();
+        if (inliers.size() < correspondenceCount)
+        {
+            // Compact in place without overwriting a correspondence still needed by LM.
+            std::sort(inliers.begin(), inliers.end());
+            for (std::size_t i = 0; i < inliers.size(); ++i)
+            {
+                objects[i] = objects[inliers[i]];
+                pixels[i] = pixels[inliers[i]];
+            }
+            objects.resize(inliers.size());
+            pixels.resize(inliers.size());
+        }
+        cv::solvePnPRefineLM(objects, pixels, mK, mDistortion, rvec, tvec);
+        if (!cv::checkRange(rvec) || !cv::checkRange(tvec))
+        {
+            return std::nullopt;
+        }
+
         Pose pose;
         cv::Mat rotation;
         cv::Rodrigues(rvec, rotation);
@@ -119,7 +138,7 @@ public:
         cv::projectPoints(objects, rvec, tvec, mK, mDistortion, projected, jacobian);
         cv::Mat information = cv::Mat::zeros(6, 6, CV_64F);
         std::size_t valid = 0;
-        for (int i : inliers)
+        for (int i = 0; i < static_cast<int>(objects.size()); ++i)
         {
             const auto& point = objects[i];
             const auto transformed = pose.rotation * cv::Matx31f(point.x, point.y, point.z) + pose.translation;
@@ -132,7 +151,7 @@ public:
             ++valid;
         }
         cv::Mat covariance;
-        if (valid < minInliers || valid * 2 < objects.size() ||
+        if (valid < minInliers || valid * 2 < correspondenceCount ||
             cv::invert(information, covariance, cv::DECOMP_SVD) < 1e-10)
         {
             return std::nullopt;
@@ -145,7 +164,7 @@ public:
             return std::nullopt;
         }
         return PoseConstraint(matchedIndex, currentIndex, pose, std::max(0.15, translationSigma),
-                              std::max(0.01, rotationSigma));
+                              std::max(0.01, rotationSigma), PoseConstraint::Type::LoopClosure);
     }
 };
 

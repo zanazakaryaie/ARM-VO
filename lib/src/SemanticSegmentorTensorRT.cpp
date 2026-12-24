@@ -225,11 +225,6 @@ public:
             return cv::Mat();
         }
 
-        if (descriptor && !mDeviceDescriptor)
-        {
-            return {};
-        }
-
         preprocess(frame, pixelFormat);
 
         if (cudaMemcpyAsync(mDeviceInput.get(), mInput.data(), mInput.size() * sizeof(float),
@@ -249,19 +244,21 @@ public:
             return cv::Mat();
         }
 
-        if (descriptor)
-        {
-            descriptor->create(1, kDescriptorSize, CV_32F);
-            if (cudaMemcpyAsync(descriptor->data, mDeviceDescriptor.get(), kDescriptorSize * sizeof(float),
-                                cudaMemcpyDeviceToHost, mStream.get()) != cudaSuccess)
-            {
-                return {};
-            }
-        }
-
+        // Confirm inference and the label copy before treating a failure of the
+        // optional descriptor transfer as recoverable.
         if (cudaStreamSynchronize(mStream.get()) != cudaSuccess)
         {
             return cv::Mat();
+        }
+
+        if (descriptor && mDeviceDescriptor)
+        {
+            descriptor->create(1, kDescriptorSize, CV_32F);
+            if (cudaMemcpy(descriptor->data, mDeviceDescriptor.get(), kDescriptorSize * sizeof(float),
+                           cudaMemcpyDeviceToHost) != cudaSuccess)
+            {
+                descriptor->release();
+            }
         }
 
         argmax();

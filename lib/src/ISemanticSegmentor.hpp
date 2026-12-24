@@ -17,6 +17,7 @@ public:
 
     /// @brief Computes the segmentation map and a frame descriptor in one inference
     /// @param frameDescriptor Receives an owned, L2-normalized 1 x 64 CV_32F row vector.
+    ///        Empty when the descriptor is unavailable. A valid label map can still be used.
     ///        The dot product of two descriptors gives their cosine similarity.
     /// @return Label map as above. Both outputs are empty on inference failure.
     virtual cv::Mat segment(const cv::Mat& img, PixelFormat pixelformat, cv::Mat& frameDescriptor) = 0;

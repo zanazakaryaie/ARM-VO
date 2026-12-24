@@ -23,6 +23,7 @@ public:
     ArmVo& operator=(const ArmVo&) = delete;
 
     /// @brief Corrected poses in frame order and their zero-based start index.
+    /// @note Replace only the supplied range. Earlier poses remain unchanged.
     /// @note Initialization is frame zero. Skipped frames count, failed calls do not.
     using TrajectoryUpdateCallback = std::function<void(const std::vector<Pose>&, std::size_t)>;
 
@@ -34,13 +35,14 @@ public:
     void setTrajectoryUpdateCallback(TrajectoryUpdateCallback callback);
 
     /// @brief Waits for pending optimizations and callbacks before consuming final results.
-    /// @throws Rethrows a backend or callback exception, also reported on the next submission.
+    /// @throws Rethrows a pending backend or callback exception. Reinitialize before continuing.
     void waitForBackend();
 
     /// @brief Initializes tracking from the first frame and sets pose to identity
     /// @param frame Input image. Expected type is CV_8UC1 for Gray and CV_8UC3 for RGB/BGR
     /// @param pose Initial pose, valid only when Status::SUCCESS is returned
     /// @return Initialization status
+    /// @throws Reports any pending failure from the previous sequence. The next call can start fresh.
     [[nodiscard]] Status initialize(const cv::Mat& frame, Pose& pose);
 
     /// @brief Returns whether initialization has completed successfully
@@ -51,6 +53,7 @@ public:
     /// @param frame Input image. Expected type is CV_8UC1 for Gray and CV_8UC3 for RGB/BGR
     /// @param pose Estimated pose, valid only when Status::SUCCESS or Status::FRAME_SKIPPED is returned
     /// @return Update status
+    /// @throws Reports a backend or callback failure on submission. Reinitialize before continuing.
     /// @pre initialize() must have returned Status::SUCCESS before calling this function
     [[nodiscard]] Status update(const cv::Mat& frame, Pose& pose);
 

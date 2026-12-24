@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cctype>
 #include <stdexcept>
 #include <opencv2/core/persistence.hpp>
 #include "Types.hpp"
@@ -98,9 +100,13 @@ ArmVoConfig ArmVoConfig::load(const std::string& filepath)
         }
         // OpenCV reads YAML booleans as strings and JSON booleans as integers.
         const auto enabled = loopClosure["enabled"];
-        if (enabled.isString() && (enabled.string() == "true" || enabled.string() == "false"))
+        std::string value = enabled.isString() ? enabled.string() : "";
+        std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+        if (value == "true" || value == "false")
         {
-            config.loopClosureEnabled = enabled.string() == "true";
+            config.loopClosureEnabled = value == "true";
         }
         else if (enabled.isInt() && (static_cast<int>(enabled) == 0 || static_cast<int>(enabled) == 1))
         {

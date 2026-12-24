@@ -1,6 +1,7 @@
 #include "Geometry.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <future>
 #include <memory>
@@ -29,40 +30,43 @@ cv::Matx34f createProjectionMatrix(const cv::Matx33f& rotation, const cv::Matx31
     return projectionMatrix;
 }
 
+// The numerator and its pixel gradient are both linear in F. Evaluating the
+// same expressions for dF gives their derivatives with respect to motion.
+template<typename T>
+struct SampsonTerms
+{
+    T numerator;
+    cv::Vec<T, 4> gradient;
+};
+
+template<typename T>
+SampsonTerms<T> sampsonTerms(const cv::Matx<T, 3, 3>& F, const cv::Point2f& a, const cv::Point2f& b)
+{
+    const T x = F(0, 0) * a.x + F(0, 1) * a.y + F(0, 2);
+    const T y = F(1, 0) * a.x + F(1, 1) * a.y + F(1, 2);
+    const T z = F(2, 0) * a.x + F(2, 1) * a.y + F(2, 2);
+    const T u = F(0, 0) * b.x + F(1, 0) * b.y + F(2, 0);
+    const T v = F(0, 1) * b.x + F(1, 1) * b.y + F(2, 1);
+    return {x * b.x + y * b.y + z, {x, y, u, v}};
+}
+
 std::vector<float> sampsonDistanceSquaredF(const cv::Matx33f& fundamentalMatrix,
                                            const std::vector<cv::Point2f>& pts0,
                                            const std::vector<cv::Point2f>& pts1)
 {
-    float Fm0[3], Ftm1[3];
-    const uint32_t npts = pts0.size();
-    const float* const F = fundamentalMatrix.val;
-    std::vector<float> residuals(npts);
-
-    for(uint32_t i=0; i<npts; ++i)
+    std::vector<float> residuals(pts0.size());
+    for (std::size_t i = 0; i < pts0.size(); ++i)
     {
-        const float m0_x = pts0[i].x;
-        const float m0_y = pts0[i].y;
-
-        const float m1_x = pts1[i].x;
-        const float m1_y = pts1[i].y;
-
-        /* F*m0 */
-        Fm0[0] = F[0]*m0_x + F[1]*m0_y + F[2];
-        Fm0[1] = F[3]*m0_x + F[4]*m0_y + F[5];
-        Fm0[2] = F[6]*m0_x + F[7]*m0_y + F[8];
-
-        /* F'*m1 */
-        Ftm1[0] = F[0]*m1_x + F[3]*m1_y + F[6];
-        Ftm1[1] = F[1]*m1_x + F[4]*m1_y + F[7];
-        // Ftm1[2] = F[2]*m1_x + F[5]*m1_y + F[8];
-
-        /* m1'*F*m0 */
-        const float m1Fm0 = Fm0[0]*m1_x + Fm0[1]*m1_y +  Fm0[2];
-
-        residuals[i] = m1Fm0*m1Fm0/(Fm0[0]*Fm0[0] + Fm0[1]*Fm0[1] + Ftm1[0]*Ftm1[0] + Ftm1[1]*Ftm1[1]);
+        const auto terms = sampsonTerms(fundamentalMatrix, pts0[i], pts1[i]);
+        residuals[i] = terms.numerator * terms.numerator / terms.gradient.dot(terms.gradient);
     }
 
     return residuals;
+}
+
+cv::Matx33d skew(const cv::Vec3d& v)
+{
+    return {0, -v[2], v[1], v[2], 0, -v[0], -v[1], v[0], 0};
 }
 
 cv::Matx33f convertMat(cv::Mat src)
@@ -80,6 +84,104 @@ cv::Matx33f convertMat(cv::Mat src)
 
 namespace armvo
 {
+
+MotionUncertainty estimateMotionUncertainty(const cv::Matx33d& inverseIntrinsics, const Pose& targetFromSource,
+                                            const std::vector<cv::Point2f>& source,
+                                            const std::vector<cv::Point2f>& target, const cv::Mat& mask)
+{
+    if (source.size() != target.size() || mask.total() != source.size() ||
+        (!source.empty() && (mask.type() != CV_8UC1 || !mask.isContinuous())))
+    {
+        throw std::invalid_argument("Expected paired pixels and a contiguous byte mask");
+    }
+
+    constexpr double relativeScaleStdDev = 0.05;
+    constexpr double minTranslationStdDev = 0.01; // metres
+    constexpr double fallbackRotationStdDev = 0.003; // radians
+    const auto& t = targetFromSource.translation;
+    const double distance = cv::norm(t);
+    if (source.empty() || distance == 0)
+    {
+        return {std::max(minTranslationStdDev, relativeScaleStdDev * distance), fallbackRotationStdDev};
+    }
+
+    // F = K^-T [u]x R K^-1. Perturb rotation about the three target camera
+    // axes and the unit translation direction along its two tangent axes.
+    const cv::Vec3d u = cv::Vec3d(t(0), t(1), t(2)) / distance;
+    const cv::Vec3d axis = std::abs(u[0]) < 0.9 ? cv::Vec3d(1, 0, 0) : cv::Vec3d(0, 1, 0);
+    const cv::Vec3d tangent = cv::normalize(u.cross(axis));
+    const auto left = inverseIntrinsics.t() * skew(u);
+    const auto right = cv::Matx33d(targetFromSource.rotation) * inverseIntrinsics;
+    const auto F = left * right;
+    const std::array<cv::Matx33d, 5> derivatives{
+        left * skew({1, 0, 0}) * right,
+        left * skew({0, 1, 0}) * right,
+        left * skew({0, 0, 1}) * right,
+        inverseIntrinsics.t() * skew(tangent) * right,
+        inverseIntrinsics.t() * skew(u.cross(tangent)) * right};
+
+    auto information = cv::Matx<double, 5, 5>::zeros();
+    double squaredError = 0;
+    int count = 0;
+    for (std::size_t i = 0; i < source.size(); ++i)
+    {
+        if (!mask.data[i])
+        {
+            continue;
+        }
+        const auto terms = sampsonTerms(F, source[i], target[i]);
+        const double denominator = terms.gradient.dot(terms.gradient);
+        if (!(denominator > 1e-24) || !std::isfinite(denominator) || !std::isfinite(terms.numerator))
+        {
+            continue;
+        }
+
+        // Differentiate the signed Sampson residual, including its denominator.
+        // Fold the common 1/sqrt(denominator) into the outer product.
+        const double weight = 1.0 / denominator;
+        const double ratio = terms.numerator * weight;
+        squaredError += terms.numerator * ratio;
+        ++count;
+        double row[5];
+        for (int j = 0; j < 5; ++j)
+        {
+            const auto d = sampsonTerms(derivatives[j], source[i], target[i]);
+            row[j] = d.numerator - ratio * terms.gradient.dot(d.gradient);
+            const double weighted = weight * row[j];
+            for (int k = 0; k <= j; ++k)
+            {
+                information(j, k) += weighted * row[k];
+            }
+        }
+    }
+
+    // Inlier selection truncates the residual distribution. Keep a subpixel
+    // noise floor and a weak one-radian prior for unobservable directions.
+    constexpr double minPixelStdDev = 0.25;
+    const double variance = std::max(minPixelStdDev * minPixelStdDev, squaredError / std::max(1, count - 5));
+    for (int j = 0; j < 5; ++j)
+    {
+        information(j, j) += variance;
+        for (int k = 0; k < j; ++k)
+        {
+            information(k, j) = information(j, k);
+        }
+    }
+    bool invertible = false;
+    const auto covariance = information.inv(cv::DECOMP_CHOLESKY, &invertible) * variance;
+    const double rotationVariance = (covariance(0, 0) + covariance(1, 1) + covariance(2, 2)) / 3;
+    // Average one longitudinal scale variance and two transverse variances
+    // to obtain the per-axis translation variance used by PoseConstraint.
+    const double relativeVariance = (relativeScaleStdDev * relativeScaleStdDev +
+                                     covariance(3, 3) + covariance(4, 4)) / 3;
+    if (!invertible || !(rotationVariance > 0 && relativeVariance > 0) ||
+        !std::isfinite(rotationVariance) || !std::isfinite(relativeVariance))
+    {
+        // A failed solve must not turn into a zero-variance constraint.
+        return {std::max(minTranslationStdDev, distance), 1.0};
+    }
+    return {std::max(minTranslationStdDev, distance * std::sqrt(relativeVariance)), std::sqrt(rotationVariance)};
+}
 
 std::vector<float> sampsonDistanceSquaredH(const cv::Matx33f& homographyMatrix,
                                            const std::vector<cv::Point2f>& pts0,

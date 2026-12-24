@@ -435,3 +435,65 @@ TEST_CASE("MotionEstimator recovers rotation and unit translation direction from
     CHECK(std::abs(cv::norm(pose.translation) - 1.0f) < kTightEps);
     CHECK(dotVec(pose.translation, expectedTranslation) > 0.99f);
 }
+
+TEST_CASE("Motion uncertainty responds to Sampson residuals, parallax and metric scale")
+{
+    const auto K = makeIntrinsics();
+    const auto inverseK = cv::Matx33d(K).inv();
+    const auto scene = makeNonPlanarScenePoints();
+    const auto source = projectPoints(K, scene);
+    const auto rotation = rodrigues({0.015f, -0.025f, 0.04f});
+    const armvo::Pose motion{rotation, {0.5f, 0, 0}};
+    auto target = projectPoints(K, scene, rotation, {0.5f, 0, 0});
+    cv::Mat mask(static_cast<int>(source.size()), 1, CV_8U, cv::Scalar(1));
+    const auto clean = armvo::estimateMotionUncertainty(inverseK, motion, source, target, mask);
+    REQUIRE(clean.rotationStdDev > 0);
+    REQUIRE(clean.translationStdDev > 0);
+
+    SECTION("larger image residuals reduce confidence in the same motion")
+    {
+        for (std::size_t i = 0; i < target.size(); ++i)
+        {
+            target[i].y += i % 2 == 0 ? 1.0f : -1.0f;
+        }
+        const auto noisy = armvo::estimateMotionUncertainty(inverseK, motion, source, target, mask);
+        CHECK(noisy.rotationStdDev > clean.rotationStdDev);
+        CHECK(noisy.translationStdDev > clean.translationStdDev);
+    }
+
+    SECTION("zero parallax leaves the direction unobservable even with perfect residuals")
+    {
+        target = projectPoints(K, scene, rotation);
+        const auto distant = armvo::estimateMotionUncertainty(inverseK, motion, source, target, mask);
+        CHECK(std::isfinite(distant.translationStdDev));
+        CHECK(distant.translationStdDev > clean.translationStdDev);
+    }
+
+    SECTION("changing scale alone preserves angular uncertainty")
+    {
+        const armvo::Pose longer{rotation, {1, 0, 0}};
+        const auto scaled = armvo::estimateMotionUncertainty(inverseK, longer, source, target, mask);
+        CHECK(scaled.translationStdDev == Approx(2 * clean.translationStdDev));
+        CHECK(scaled.rotationStdDev == Approx(clean.rotationStdDev));
+    }
+
+    SECTION("outliers rejected by the refined mask have no influence")
+    {
+        mask.data[0] = 0;
+        const auto masked = armvo::estimateMotionUncertainty(inverseK, motion, source, target, mask);
+        target.front() = {2000, 2000};
+        const auto outlier = armvo::estimateMotionUncertainty(inverseK, motion, source, target, mask);
+        CHECK(outlier.translationStdDev == masked.translationStdDev);
+        CHECK(outlier.rotationStdDev == masked.rotationStdDev);
+    }
+
+    SECTION("a singular distribution retains finite positive uncertainties")
+    {
+        mask.setTo(0);
+        const auto weak = armvo::estimateMotionUncertainty(inverseK, motion, source, target, mask);
+        CHECK(std::isfinite(weak.rotationStdDev));
+        CHECK(std::isfinite(weak.translationStdDev));
+        CHECK(weak.rotationStdDev > clean.rotationStdDev);
+        CHECK(weak.translationStdDev > clean.translationStdDev);
+    }
+}

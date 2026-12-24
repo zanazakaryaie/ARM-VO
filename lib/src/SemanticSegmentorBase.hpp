@@ -33,14 +33,16 @@ public:
     {
         cv::Mat raw;
         cv::Mat labels = segmentImpl(frame, format, &raw);
-        const double norm = raw.empty() ? 0.0 : cv::norm(raw);
-        if (labels.empty() || !std::isfinite(norm) || norm == 0.0)
+        frameDescriptor.release();
+        if (!labels.empty() && raw.type() == CV_32FC1 && raw.rows == 1 && raw.cols == kDescriptorSize)
         {
-            frameDescriptor.release();
-            return {};
+            const double norm = cv::norm(raw);
+            if (std::isfinite(norm) && norm > 0.0)
+            {
+                raw /= norm;
+                frameDescriptor = raw;
+            }
         }
-        raw /= norm;
-        frameDescriptor = raw;
         return labels;
     }
 

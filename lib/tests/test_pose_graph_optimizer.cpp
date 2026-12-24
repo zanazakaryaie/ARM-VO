@@ -55,6 +55,7 @@ TEST_CASE("Pose graph handles trivial graphs and rejects invalid measurements")
     CHECK_THROWS_AS(armvo::PoseGraphOptimizer::run({at(0)}, {{0, 0, at(1)}}), std::invalid_argument);
     CHECK_THROWS_AS(armvo::PoseGraphOptimizer::run({at(0), at(1)}, {{0, 1, at(1), 0, 1}}), std::invalid_argument);
     CHECK_THROWS_AS(armvo::PoseGraphOptimizer::run({at(std::numeric_limits<double>::quiet_NaN())}, {}), std::invalid_argument);
+    CHECK_THROWS_AS(armvo::PoseGraphOptimizer::run({at(0), at(1)}, {{0, 1, at(2), 1e-200, 1}}), std::domain_error);
     auto invalid = at(0);
     invalid.rotation(0,0) = -1;
     CHECK_THROWS_AS(armvo::PoseGraphOptimizer::run({invalid}, {}), std::invalid_argument);
@@ -80,6 +81,87 @@ TEST_CASE("Adding a loop corrects the interior of a drifting odometry chain")
     CHECK(corrected.front().translation == initial.front().translation);
     CHECK(corrected[last / 2].translation(0) == Approx(20).margin(0.01));
     CHECK(corrected.back().translation(0) == Approx(40).margin(0.01));
+}
+
+TEST_CASE("Partial loop optimization agrees with a full solve and leaves the prefix untouched")
+{
+    using armvo::PoseConstraint;
+    using armvo::PoseGraphOptimizer;
+    const cv::Affine3d step(cv::Vec3d(0, 0.04, 0), {0.2, 0, 1});
+    const auto odometry = pose(cv::Affine3d(cv::Vec3d(0, 0.043, 0), {0.2, 0, 1.02}));
+    std::vector<armvo::Pose> poses{at(3)};
+    std::vector<PoseConstraint> edges;
+    auto closeLoop = [&](std::size_t from, std::size_t to, std::size_t expectedAnchor) {
+        CAPTURE(from, to, expectedAnchor);
+        for (std::size_t i = poses.size(); i <= to; ++i)
+        {
+            edges.emplace_back(i - 1, i, odometry, 0.05, 0.003);
+            const auto& prev = poses.back();
+            poses.push_back({prev.rotation * odometry.rotation,
+                             prev.translation + prev.rotation * odometry.translation});
+        }
+        cv::Affine3d measurement = cv::Affine3d::Identity();
+        for (std::size_t i = from; i < to; ++i)
+        {
+            measurement = measurement * step;
+        }
+        edges.emplace_back(from, to, pose(measurement), 0.08, 0.005, PoseConstraint::Type::LoopClosure);
+
+        const auto before = poses;
+        const auto reference = PoseGraphOptimizer::run(poses, edges);
+        REQUIRE(PoseGraphOptimizer::optimizeLoop(poses, edges) == expectedAnchor);
+        REQUIRE(poses.size() == before.size());
+        CHECK(cv::norm(poses.back().translation - before.back().translation) > 1e-3);
+        for (std::size_t i = 0; i < poses.size(); ++i)
+        {
+            CAPTURE(i);
+            if (i <= expectedAnchor)
+            {
+                CHECK(poses[i].rotation == before[i].rotation);
+                CHECK(poses[i].translation == before[i].translation);
+            }
+            CHECK(cv::norm(poses[i].rotation - reference[i].rotation) < 1e-5);
+            CHECK(cv::norm(poses[i].translation - reference[i].translation) < 1e-4);
+        }
+    };
+
+    SECTION("separate loops and loops touching at a single pose")
+    {
+        closeLoop(2, 7, 2);
+        closeLoop(9, 14, 9);
+        closeLoop(14, 19, 14);
+    }
+    SECTION("a chain of overlapping loops reaches back through two earlier closures")
+    {
+        closeLoop(2, 7, 2);
+        closeLoop(5, 10, 2);
+        closeLoop(8, 12, 2);
+    }
+    SECTION("the new loop encloses a previous one")
+    {
+        closeLoop(5, 9, 5);
+        closeLoop(2, 12, 2);
+    }
+    SECTION("a crossing loop reaches the origin")
+    {
+        closeLoop(0, 7, 0);
+        closeLoop(3, 11, 0);
+    }
+}
+
+TEST_CASE("A failed partial solve preserves the trajectory")
+{
+    using armvo::PoseGraphOptimizer;
+    std::vector<armvo::Pose> poses{at(0), at(1), at(2)};
+    std::vector<armvo::PoseConstraint> edges{{0, 1, at(1)}, {1, 2, at(1)}};
+    CHECK_THROWS_AS(PoseGraphOptimizer::optimizeLoop(poses, edges), std::invalid_argument);
+    edges.emplace_back(1, 2, at(2), 1e-200, 1, armvo::PoseConstraint::Type::LoopClosure);
+    CHECK_THROWS_AS(PoseGraphOptimizer::optimizeLoop(poses, edges), std::domain_error);
+    for (std::size_t i = 0; i < poses.size(); ++i)
+    {
+        CHECK(poses[i].translation == at(i).translation);
+        CHECK(poses[i].rotation == at(i).rotation);
+    }
 }
 
 TEST_CASE("PoseConstraint rejects invalid values at construction")
@@ -116,7 +198,10 @@ TEST_CASE("Pose graph agrees with GTSAM on a noisy 3D trajectory with weighted l
     };
 
     std::vector<armvo::Pose> initial;
-    for (const auto& node : fixture["initial"]) initial.push_back(readPose(node));
+    for (const auto& node : fixture["initial"])
+    {
+        initial.push_back(readPose(node));
+    }
     std::vector<armvo::PoseConstraint> edges;
     for (const auto& e : fixture["edges"])
     {
@@ -138,4 +223,36 @@ TEST_CASE("Pose graph agrees with GTSAM on a noisy 3D trajectory with weighted l
     }
     CHECK(maxMeters < 1e-5);
     CHECK(maxRadians < 1e-5);
+}
+
+TEST_CASE("Robust loop edges limit false corrections while allowing genuine drift correction")
+{
+    using Type = armvo::PoseConstraint::Type;
+    constexpr std::size_t last = 100;
+    std::vector<armvo::Pose> initial{at(0)};
+    std::vector<armvo::PoseConstraint> edges;
+    for (std::size_t i = 1; i <= last; ++i)
+    {
+        initial.push_back(at(i));
+        edges.emplace_back(i - 1, i, at(1), 0.05, 0.003);
+    }
+
+    SECTION("a plausible two-metre drift is corrected despite a large initial normalized error")
+    {
+        edges.emplace_back(0, last, at(98), 0.15, 0.01, Type::LoopClosure);
+        const auto optimized = armvo::PoseGraphOptimizer::run(initial, edges);
+        CHECK(optimized.back().translation(0) == Approx(98).margin(0.25));
+    }
+
+    SECTION("one grossly inconsistent loop has much less influence than a Gaussian measurement")
+    {
+        edges.emplace_back(0, last, at(10), 0.15, 0.01, Type::LoopClosure);
+        const auto robust = armvo::PoseGraphOptimizer::run(initial, edges);
+        edges.pop_back();
+        edges.emplace_back(0, last, at(10), 0.15, 0.01, Type::Odometry);
+        const auto gaussian = armvo::PoseGraphOptimizer::run(initial, edges);
+        const double robustError = cv::norm(robust.back().translation - initial.back().translation);
+        const double gaussianError = cv::norm(gaussian.back().translation - initial.back().translation);
+        CHECK(robustError < 0.1 * gaussianError);
+    }
 }

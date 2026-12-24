@@ -42,12 +42,29 @@ TEST_CASE("LoopPoseEstimator recovers metric motion in the graph convention")
         std::reverse(earlier.begin(), earlier.begin() + 15);
         const auto result = estimator.estimate(5, 143, previous, tracks, earlier);
         REQUIRE(result);
+        CHECK(result->type == armvo::PoseConstraint::Type::LoopClosure);
         CHECK(result->from == 5);
         CHECK(result->to == 143);
         CHECK(cv::norm(result->relativePose.translation - matched.translation) < 0.001);
         CHECK(cv::norm(result->relativePose.rotation - matched.rotation) < 0.001);
         CHECK(result->translationStdDev > 0);
         CHECK(result->rotationStdDev > 0);
+    }
+
+    SECTION("noisy inliers and gross outliers yield a consistent refined pose")
+    {
+        for (auto& pixel : earlier)
+        {
+            pixel.x += static_cast<float>(rng.gaussian(0.4));
+            pixel.y += static_cast<float>(rng.gaussian(0.4));
+        }
+        std::reverse(earlier.begin(), earlier.begin() + 15);
+        const auto result = estimator.estimate(5, 143, previous, tracks, earlier);
+        REQUIRE(result);
+        CHECK(cv::norm(result->relativePose.translation - matched.translation) < 0.05);
+        CHECK(cv::norm(result->relativePose.rotation - matched.rotation) < 0.01);
+        CHECK(std::isfinite(result->translationStdDev));
+        CHECK(std::isfinite(result->rotationStdDev));
     }
 
     SECTION("insufficient baseline and inconsistent tracks")

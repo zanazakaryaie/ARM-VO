@@ -119,12 +119,12 @@ public:
         if (descriptor)
         {
             ncnn::Mat features;
-            if (ex.extract(kDescriptorName, features) != 0 || features.dims != 1 ||
-                features.w != kDescriptorSize || features.elempack != 1 || features.elembits() != 32)
+            // The same extractor reuses the intermediate activations from segmentation.
+            if (ex.extract(kDescriptorName, features) == 0 && features.dims == 1 &&
+                features.w == kDescriptorSize && features.elempack == 1 && features.elembits() == 32)
             {
-                return {};
+                *descriptor = cv::Mat(1, kDescriptorSize, CV_32F, features.data).clone();
             }
-            *descriptor = cv::Mat(1, kDescriptorSize, CV_32F, features.data).clone();
         }
 
         // Argmax

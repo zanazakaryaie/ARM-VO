@@ -1,6 +1,7 @@
 import tempfile
 import textwrap
 import unittest
+import weakref
 from pathlib import Path
 
 import numpy as np
@@ -118,6 +119,30 @@ class TestBindings(unittest.TestCase):
         self.assertEqual(status, armvo.Status.NOT_ENOUGH_KEYPOINTS)
         self.assertIsNone(pose)
         self.assertFalse(vo.is_initialized())
+
+    def test_trajectory_callback_lifetime_and_wait(self):
+        config = make_config()
+        config.loop_closure_enabled = True
+        vo = armvo.ArmVo(config)
+        vo.wait_for_backend()
+        updates = []
+
+        def on_update(poses, first):
+            updates.append((first, poses))
+
+        registered = weakref.ref(on_update)
+        vo.set_trajectory_update_callback(on_update)
+        del on_update
+        self.assertIsNotNone(registered())
+        frame = np.random.default_rng(4).integers(0, 256, (480, 640), dtype=np.uint8)
+        status, _ = vo.initialize(frame)
+        self.assertEqual(status, armvo.Status.SUCCESS)
+        vo.wait_for_backend()
+        self.assertEqual(updates, [])
+        vo.set_trajectory_update_callback(None)
+        self.assertIsNone(registered())
+        with self.assertRaises(TypeError):
+            vo.set_trajectory_update_callback(123)
 
     def test_invalid_grid_config_throws(self):
         config = make_config()

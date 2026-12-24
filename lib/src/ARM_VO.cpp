@@ -71,9 +71,33 @@ public:
 
     void waitForBackend()
     {
-        if (mBackend)
+        if (!mBackend)
+        {
+            return;
+        }
+        try
         {
             mBackend->wait();
+        }
+        catch (...)
+        {
+            isInitialized = false;
+            mBackend.reset();
+            throw;
+        }
+    }
+
+    Pose submit(std::optional<BackendFrame> frame)
+    {
+        try
+        {
+            return mBackend->submit(std::move(frame));
+        }
+        catch (...)
+        {
+            isInitialized = false;
+            mBackend.reset();
+            throw;
         }
     }
 
@@ -139,7 +163,14 @@ public:
         {
             mBackend = std::make_unique<Backend>(mConfig.camera);
             mBackend->setTrajectoryUpdateCallback(mCallback);
-            mBackend->submit({mCurrentPose, std::move(descriptor), ownedGray(src), std::move(keypoints), {}});
+            BackendFrame observation;
+            if (!descriptor.empty())
+            {
+                observation.descriptor = std::move(descriptor);
+                observation.gray = ownedGray(src);
+                observation.corners = std::move(keypoints);
+            }
+            submit(std::move(observation));
         }
         pose = mCurrentPose;
 
@@ -206,7 +237,7 @@ public:
             // Very small translation. We output the last estimated pose
             if (mBackend)
             {
-                mCurrentPose = mBackend->submit({});
+                mCurrentPose = submit(std::nullopt);
             }
             pose = mCurrentPose;
             return Status::FRAME_SKIPPED;
@@ -259,11 +290,20 @@ public:
         auto nextKeypoints = mKeypointSampler->run(keypoints, *mImageCells, staticMask, mConfig.keypointDetector.maxNumberOfPoints);
         if (mBackend)
         {
-            const auto& rawCurrent = mConfig.camera.distortions ? currentKeypoints : undistortedCurrentKeypoints;
-            auto tracks = loopTracks(rawCurrent, mask, refinedMask, staticMask);
-            const Pose motion{rotation, scaleFactor.value() * translation};
-            mCurrentPose = mBackend->submit({motion, std::move(descriptor), ownedGray(currentFrame),
-                                             std::move(keypoints), std::move(tracks)});
+            BackendFrame observation;
+            observation.previousFromCurrent = {rotation, scaleFactor.value() * translation};
+            if (!descriptor.empty())
+            {
+                const auto& rawCurrent = mConfig.camera.distortions ? currentKeypoints : undistortedCurrentKeypoints;
+                observation.tracks = loopTracks(rawCurrent, mask, refinedMask, staticMask);
+                observation.descriptor = std::move(descriptor);
+                observation.gray = ownedGray(currentFrame);
+                observation.corners = std::move(keypoints);
+            }
+            observation.previousPoints = std::move(previousInliers);
+            observation.currentPoints = std::move(currentInliers);
+            observation.inlierMask = std::move(refinedMask);
+            mCurrentPose = submit(std::move(observation));
         }
         else
         {

@@ -8,6 +8,21 @@
 namespace armvo
 {
 
+/// @brief Per-axis standard deviations for one relative motion measurement.
+struct MotionUncertainty
+{
+    double translationStdDev; ///< Metres.
+    double rotationStdDev;    ///< Radians.
+};
+
+/// @brief Estimates odometry uncertainty from paired undistorted pixels and a metric motion.
+/// @param targetFromSource Transform mapping source camera coordinates into the target camera.
+/// @param mask Contiguous byte mask with one entry per pair, nonzero for inliers.
+/// @note Pass empty point sets for motion-only observations without visual evidence.
+MotionUncertainty estimateMotionUncertainty(const cv::Matx33d& inverseIntrinsics, const Pose& targetFromSource,
+                                            const std::vector<cv::Point2f>& source,
+                                            const std::vector<cv::Point2f>& target, const cv::Mat& mask);
+
 /// @brief Estimates a fundamental matrix using RANSAC
 /// @param points1 Keypoints in the first frame
 /// @param points2 Corresponding keypoints in the second frame

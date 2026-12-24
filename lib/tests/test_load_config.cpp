@@ -124,16 +124,33 @@ TEST_CASE("ArmVoConfig")
         TempDir tmp;
         const auto path = tmp.path() / "loop.yaml";
         const auto config = makeSampleConfig("gray") + "\nLoop_Closure:\n  enabled: ";
-        for (const auto value : {"true", "1"})
+        for (const auto value : {"true", "True", "TRUE", "tRuE", "1"})
         {
             writeConfigFile(path, config + value + "\n");
             CHECK(armvo::ArmVoConfig::load(path.string()).loopClosureEnabled);
         }
-        for (const auto value : {"false", "0"})
+        for (const auto value : {"false", "False", "FALSE", "fAlSe", "0"})
         {
             writeConfigFile(path, config + value + "\n");
             CHECK_FALSE(armvo::ArmVoConfig::load(path.string()).loopClosureEnabled);
         }
+    }
+
+    SECTION("JSON loop closure booleans remain supported")
+    {
+        TempDir tmp;
+        const auto path = tmp.path() / "config.json";
+        const std::string config = R"({
+            "Camera": {"pixel_format": "gray", "fx": 700, "fy": 700, "cx": 320, "cy": 240, "fps": 10, "height": 1.6},
+            "Vehicle": {"max_speed": 90},
+            "Keypoint_Detector": {"num_points": 500, "response_threshold": 5,
+                                  "num_image_grid_rows": 6, "num_image_grid_cols": 12},
+            "Keypoint_Tracker": {"window_size": 15},
+            "Loop_Closure": {"enabled": )";
+        writeConfigFile(path, config + "true}}");
+        CHECK(armvo::ArmVoConfig::load(path.string()).loopClosureEnabled);
+        writeConfigFile(path, config + "false}}");
+        CHECK_FALSE(armvo::ArmVoConfig::load(path.string()).loopClosureEnabled);
     }
 
     SECTION("invalid loop closure settings are rejected")
