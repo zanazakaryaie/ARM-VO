@@ -11,12 +11,6 @@
 namespace armvo
 {
 
-struct LoopMatch
-{
-    std::size_t frameIndex;        ///< Current frame.
-    std::size_t matchedFrameIndex; ///< Earlier frame matched to the current frame.
-};
-
 /// @brief Detects revisits using frame descriptor similarity and geometric verification of BRIEF matches.
 class LoopDetector
 {
@@ -37,16 +31,12 @@ public:
     ///                   and advances the observation index.
     /// @param gray Grayscale @c CV_8UC1 image.
     /// @param corners FAST keypoints detected in @p gray.
-    /// @return The first verified pair in a consecutive run of matches, otherwise @c std::nullopt.
-    /// @throws std::invalid_argument If a non-skipped observation has an invalid descriptor or image,
-    ///                               or if the frame resolution changes.
-    std::optional<LoopMatch> observe(const cv::Mat& descriptor, const cv::Mat& gray,
-                                     const std::vector<Keypoint>& corners);
-
-    /// @brief Observes a frame and reports only revisits with reliable metric motion.
     /// @param tracks Consecutive-frame tracks ending in this image, empty on initialization.
     /// @param previousFromCurrent Metric transform to the preceding accepted camera.
-    /// @return The first reliable constraint in a consecutive run of matches.
+    /// @param estimator Pose estimator calibrated for this camera.
+    /// @return The first reliable loop constraint in a consecutive run of matches, otherwise @c std::nullopt.
+    /// @throws std::invalid_argument If a non-skipped observation has an invalid descriptor or image,
+    ///                               or if the frame resolution changes.
     std::optional<PoseConstraint> observe(const cv::Mat& descriptor, const cv::Mat& gray,
                                           const std::vector<Keypoint>& corners,
                                           const std::vector<LoopTrack>& tracks, const Pose& previousFromCurrent,

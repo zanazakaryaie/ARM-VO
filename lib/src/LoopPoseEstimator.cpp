@@ -10,6 +10,8 @@ namespace armvo
 namespace
 {
 constexpr std::size_t minInliers = 12;
+constexpr float minParallaxSquared = 3.0f * 3.0f;
+constexpr float maxTriangulationErrorSquared = 1.5f * 1.5f;
 constexpr float maxReprojectionError = 3.0f;
 
 cv::Matx34f projection(const Pose& pose)
@@ -31,6 +33,12 @@ class LoopPoseEstimator::Impl
 {
     cv::Matx33f mK;
     cv::Mat mDistortion;
+
+    float pixelDistanceSquared(const cv::Point2f& normalizedDelta) const
+    {
+        const cv::Point2f pixels(mK(0, 0) * normalizedDelta.x, mK(1, 1) * normalizedDelta.y);
+        return pixels.dot(pixels);
+    }
 
 public:
     explicit Impl(const CameraConfig& camera) : mK(camera.intrinsics)
@@ -66,7 +74,6 @@ public:
         cv::triangulatePoints(cv::Matx34f::eye(), projection(motion), current, previous, homogeneous);
         std::vector<cv::Point3f> objects;
         std::vector<cv::Point2f> pixels;
-        const float focal = std::max(mK(0, 0), mK(1, 1));
         for (int i = 0; i < homogeneous.cols; ++i)
         {
             const float w = homogeneous.at<float>(3, i);
@@ -86,8 +93,9 @@ public:
             const cv::Point2f second(y(0) / y(2), y(1) / y(2));
             const cv::Point2f rotationOnly(rotated(0) / rotated(2), rotated(1) / rotated(2));
             // Very small parallax makes depth too sensitive to subpixel tracking noise.
-            if (cv::norm(second - rotationOnly) * focal < 3.0 ||
-                cv::norm(first - current[i]) * focal > 1.5 || cv::norm(second - previous[i]) * focal > 1.5)
+            if (pixelDistanceSquared(second - rotationOnly) < minParallaxSquared ||
+                pixelDistanceSquared(first - current[i]) > maxTriangulationErrorSquared ||
+                pixelDistanceSquared(second - previous[i]) > maxTriangulationErrorSquared)
             {
                 continue;
             }
@@ -142,7 +150,8 @@ public:
         {
             const auto& point = objects[i];
             const auto transformed = pose.rotation * cv::Matx31f(point.x, point.y, point.z) + pose.translation;
-            if (transformed(2) <= 0 || cv::norm(pixels[i] - projected[i]) > maxReprojectionError)
+            const auto error = pixels[i] - projected[i];
+            if (transformed(2) <= 0 || error.dot(error) > maxReprojectionError * maxReprojectionError)
             {
                 continue;
             }
@@ -156,9 +165,11 @@ public:
         {
             return std::nullopt;
         }
-        // Approximate per-axis uncertainty for two-pixel noise. Floors account for VO depth error.
-        const double rotationSigma = 2.0 * std::sqrt(cv::trace(covariance(cv::Rect(0, 0, 3, 3)))[0] / 3.0);
-        const double translationSigma = 2.0 * std::sqrt(cv::trace(covariance(cv::Rect(3, 3, 3, 3)))[0] / 3.0);
+        // PnP treats triangulated points as fixed. The floors below limit overconfidence.
+        // TODO: Propagate odometry and tracking uncertainty through triangulation into the loop constraint.
+        constexpr double pixelStdDev = 2.0;
+        const double rotationSigma = pixelStdDev * std::sqrt(cv::trace(covariance(cv::Rect(0, 0, 3, 3)))[0] / 3.0);
+        const double translationSigma = pixelStdDev * std::sqrt(cv::trace(covariance(cv::Rect(3, 3, 3, 3)))[0] / 3.0);
         if (!(rotationSigma < 0.1 && translationSigma < 1.0))
         {
             return std::nullopt;

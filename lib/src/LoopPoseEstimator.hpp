@@ -27,6 +27,8 @@ public:
     /// @param tracks Tracked features in original image coordinates.
     /// @param matched Corresponding pixels in the matched frame, in track order.
     /// @return A metric constraint or no value if the geometry is unreliable.
+    /// @note Translation inherits the scale of @p previousFromCurrent. The reported standard deviations
+    ///       assume two-pixel image noise and exclude uncertainty in the odometry and triangulated depths.
     std::optional<PoseConstraint> estimate(std::size_t matchedIndex, std::size_t currentIndex,
                                            const Pose& previousFromCurrent,
                                            const std::vector<LoopTrack>& tracks,

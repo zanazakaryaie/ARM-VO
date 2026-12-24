@@ -67,6 +67,36 @@ TEST_CASE("LoopPoseEstimator recovers metric motion in the graph convention")
         CHECK(std::isfinite(result->rotationStdDev));
     }
 
+    SECTION("small odometry errors still yield a usable loop pose")
+    {
+        // Keep the image observations fixed and perturb only the motion used for triangulation.
+        cv::Matx33f perturbation;
+        SECTION("rotation error")
+        {
+            cv::Rodrigues(cv::Vec3f(0.001f, 0, 0), perturbation);
+            previous.rotation = perturbation * previous.rotation;
+        }
+        SECTION("translation direction error at fixed scale")
+        {
+            cv::Rodrigues(cv::Vec3f(0.01f, 0, 0), perturbation);
+            previous.translation = perturbation * previous.translation;
+        }
+        const auto result = estimator.estimate(5, 143, previous, tracks, earlier);
+        REQUIRE(result);
+        CHECK(cv::norm(result->relativePose.translation - matched.translation) < 0.05);
+        CHECK(cv::norm(result->relativePose.rotation - matched.rotation) < 0.01);
+    }
+
+    SECTION("loop translation inherits odometry scale bias while rotation stays unchanged")
+    {
+        constexpr float scale = 1.1f;
+        previous.translation *= scale;
+        const auto result = estimator.estimate(5, 143, previous, tracks, earlier);
+        REQUIRE(result);
+        CHECK(cv::norm(result->relativePose.translation - scale * matched.translation) < 0.001);
+        CHECK(cv::norm(result->relativePose.rotation - matched.rotation) < 0.001);
+    }
+
     SECTION("insufficient baseline and inconsistent tracks")
     {
         auto stationary = previous;
@@ -88,4 +118,27 @@ TEST_CASE("LoopPoseEstimator recovers metric motion in the graph convention")
         previous.translation = {1, 0, 0};
         CHECK_FALSE(estimator.estimate(5, 143, previous, tracks, earlier));
     }
+}
+
+TEST_CASE("LoopPoseEstimator measures parallax in pixels along each camera axis")
+{
+    armvo::CameraConfig camera;
+    camera.intrinsics = {600, 0, 320, 0, 300, 240, 0, 0, 1};
+    armvo::LoopPoseEstimator estimator(camera);
+    const armvo::Pose horizontal{cv::Matx33f::eye(), {0.1f, 0, 0}};
+    const armvo::Pose vertical{cv::Matx33f::eye(), {0, 0.1f, 0}};
+
+    // The same baseline and depths give 4–5.6 pixels horizontally and 2–2.8 vertically.
+    std::vector<armvo::LoopTrack> horizontalTracks, verticalTracks;
+    std::vector<cv::Point2f> matched;
+    for (int i = 0; i < 35; ++i)
+    {
+        const cv::Point2f current(80 + 80 * (i % 7), 80 + 80 * (i / 7));
+        const float disparity = 2.0f + 0.2f * (i % 5);
+        horizontalTracks.push_back({current + cv::Point2f(2 * disparity, 0), current});
+        verticalTracks.push_back({current + cv::Point2f(0, disparity), current});
+        matched.push_back(current);
+    }
+    REQUIRE(estimator.estimate(5, 143, horizontal, horizontalTracks, matched));
+    CHECK_FALSE(estimator.estimate(5, 143, vertical, verticalTracks, matched));
 }
