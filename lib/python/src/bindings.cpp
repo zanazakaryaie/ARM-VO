@@ -1,11 +1,14 @@
 #include <cstddef>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
 #include <opencv2/core.hpp>
+#include <pybind11/functional.h>
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
 
 #include <armvo/ARM_VO.hpp>
 #include <armvo/Types.hpp>
@@ -267,7 +270,8 @@ PYBIND11_MODULE(armvo, module)
         .def_readwrite("camera", &armvo::ArmVoConfig::camera)
         .def_readwrite("keypoint_detector", &armvo::ArmVoConfig::keypointDetector)
         .def_readwrite("keypoint_tracker", &armvo::ArmVoConfig::keypointTracker)
-        .def_readwrite("max_vehicle_speed", &armvo::ArmVoConfig::maxVehicleSpeed);
+        .def_readwrite("max_vehicle_speed", &armvo::ArmVoConfig::maxVehicleSpeed)
+        .def_readwrite("loop_closure_enabled", &armvo::ArmVoConfig::loopClosureEnabled);
 
     py::class_<armvo::Pose>(module, "Pose")
         .def(py::init(&identityPose))
@@ -280,8 +284,19 @@ PYBIND11_MODULE(armvo, module)
             [](const armvo::Pose& pose) { return matx31ToArray(pose.translation); },
             [](armvo::Pose& pose, const py::object& value) { pose.translation = arrayToMatx31(value); });
 
-    py::class_<armvo::ArmVo>(module, "ArmVo")
-        .def(py::init<const armvo::ArmVoConfig&>(), py::arg("config"))
+    py::class_<armvo::ArmVo, std::shared_ptr<armvo::ArmVo>>(module, "ArmVo")
+        .def(py::init([](const armvo::ArmVoConfig& config) {
+            return std::shared_ptr<armvo::ArmVo>(new armvo::ArmVo(config), [](armvo::ArmVo* vo) {
+                // Joining the worker must allow a pending Python callback to acquire the GIL.
+                py::gil_scoped_release release;
+                delete vo;
+            });
+        }), py::arg("config"))
+        .def("set_trajectory_update_callback", &armvo::ArmVo::setTrajectoryUpdateCallback, py::arg("callback"),
+             "Receive (poses, first_frame_index) on the backend thread. Pass None to unregister. "
+             "Do not call ArmVo methods from this callback.")
+        .def("wait_for_backend", &armvo::ArmVo::waitForBackend, py::call_guard<py::gil_scoped_release>(),
+             "Wait for submitted frames and corrections. A backend failure requires reinitialization.")
         .def("is_initialized", &armvo::ArmVo::isInitialized)
         .def("initialize", &runInitialize, py::arg("frame"))
         .def("update", &runUpdate, py::arg("frame"));

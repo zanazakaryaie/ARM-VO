@@ -5,10 +5,12 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <opencv2/core/persistence.hpp>
@@ -45,6 +47,8 @@ class CLI
     armvo::tools::ErrorEstimator mErrorEstimator;
     int32_t mCurrentFrameIndex = -1;
     armvo::tools::Plotter mPlotter;
+    std::mutex mCorrectionMutex;
+    std::vector<std::pair<std::size_t, std::vector<armvo::Pose>>> mCorrections;
 
 public:
 
@@ -100,6 +104,14 @@ public:
 
         auto config = armvo::ArmVoConfig::load(configFilepath);
         armvo::ArmVo VO(config);
+        if (config.loopClosureEnabled)
+        {
+            VO.setTrajectoryUpdateCallback([this](const std::vector<armvo::Pose>& poses, std::size_t first) {
+                // The worker can finish before processFrame appends the latest pose.
+                std::scoped_lock lock(mCorrectionMutex);
+                mCorrections.emplace_back(first, poses);
+            });
+        }
 
         const std::string statsPath = result.count("stats_output_file") ? result["stats_output_file"].as<std::string>() : "";
         mEstimatedPoses.reserve(filepaths.size());
@@ -115,8 +127,21 @@ public:
             }
             if (isDisplayEnabled)
             {
-                plot();
+                updatePlotter();
             }
+            if (config.loopClosureEnabled)
+            {
+                applyCorrections(isDisplayEnabled);
+            }
+            if (isDisplayEnabled)
+            {
+                mPlotter.plot();
+            }
+        }
+        VO.waitForBackend();
+        if (applyCorrections(isDisplayEnabled) && isDisplayEnabled)
+        {
+            mPlotter.plot();
         }
         std::cout << "\nFinished" << std::endl;
 
@@ -220,7 +245,24 @@ private:
         return true;
     }
 
-    void plot()
+    bool applyCorrections(bool display)
+    {
+        std::scoped_lock lock(mCorrectionMutex);
+        const bool updated = !mCorrections.empty();
+        for (const auto& [first, poses] : mCorrections)
+        {
+            std::copy(poses.begin(), poses.end(), mEstimatedPoses.begin() + first);
+            if (display)
+            {
+                mPlotter.updateHistory(poses, first);
+            }
+            std::cout << "\nLoop closure corrected " << poses.size() << " poses.\n";
+        }
+        mCorrections.clear();
+        return updated;
+    }
+
+    void updatePlotter()
     {
         if (!mGroundTruthPoses.empty())
         {
@@ -230,7 +272,6 @@ private:
         {
             mPlotter.update(mFrame, mEstimatedPoses.back());
         }
-        mPlotter.plot();
     }
 
     Stats calculateStats()

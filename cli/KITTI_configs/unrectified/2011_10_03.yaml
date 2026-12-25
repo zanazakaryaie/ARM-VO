@@ -22,3 +22,6 @@ Keypoint_Detector:
 
 Keypoint_Tracker:
   window_size: 15 # bigger numbers increase tracker accuracy while making it slower
+
+Loop_Closure:
+  enabled: false
