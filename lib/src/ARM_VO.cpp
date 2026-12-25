@@ -2,9 +2,11 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "ARM_VO.hpp"
+#include "Backend.hpp"
 #include "KeypointDetector.hpp"
 #include "KeypointTracker.hpp"
 #include "Geometry.hpp"
@@ -33,6 +35,8 @@ class ArmVo::Impl
     std::unique_ptr<NonOverlappingGrid> mImageCells;
     std::vector<cv::Point2f> mPreviousKeypoints;
     Pose mCurrentPose;
+    TrajectoryUpdateCallback mCallback;
+    std::unique_ptr<Backend> mBackend;
     static const uint32_t kMinRequiredKeypoints = 200;
 
 public:
@@ -56,22 +60,69 @@ public:
         mTemporalScaleFilter = std::make_unique<TemporalScaleFilter>(config.camera.fps, config.maxVehicleSpeed);
     }
 
-    cv::Mat segment(const cv::Mat& frame)
+    void setTrajectoryUpdateCallback(TrajectoryUpdateCallback callback)
     {
+        mCallback = std::move(callback);
+        if (mBackend)
+        {
+            mBackend->setTrajectoryUpdateCallback(mCallback);
+        }
+    }
+
+    void waitForBackend()
+    {
+        if (!mBackend)
+        {
+            return;
+        }
+        try
+        {
+            mBackend->wait();
+        }
+        catch (...)
+        {
+            isInitialized = false;
+            mBackend.reset();
+            throw;
+        }
+    }
+
+    Pose submit(std::optional<BackendFrame> frame)
+    {
+        try
+        {
+            return mBackend->submit(std::move(frame));
+        }
+        catch (...)
+        {
+            isInitialized = false;
+            mBackend.reset();
+            throw;
+        }
+    }
+
+    cv::Mat segment(const cv::Mat& frame, cv::Mat& descriptor)
+    {
+        if (mConfig.loopClosureEnabled)
+        {
+            return mSemanticSegmentor->segment(frame, mConfig.camera.pixelFormat, descriptor);
+        }
         return mSemanticSegmentor->segment(frame, mConfig.camera.pixelFormat);
     }
 
-    std::future<cv::Mat> startSegmentation(const cv::Mat& frame)
+    std::future<cv::Mat> startSegmentation(const cv::Mat& frame, cv::Mat& descriptor)
     {
         if (!mSemanticSegmentor->runsOnCoProcessor())
         {
             return {};
         }
-        return std::async(std::launch::async, &Impl::segment, this, std::cref(frame));
+        return std::async(std::launch::async, &Impl::segment, this, std::cref(frame), std::ref(descriptor));
     }
 
     Status initialize(const cv::Mat& frame, Pose& pose)
     {
+        waitForBackend();
+        mBackend.reset();
         this->isInitialized = false; // so that update won't work if re-initializing fails
 
         if (!isFrameValid(frame))
@@ -79,12 +130,13 @@ public:
             return Status::INVALID_FRAME;
         }
 
-        auto segmentationHandle = startSegmentation(frame);
+        cv::Mat descriptor;
+        auto segmentationHandle = startSegmentation(frame, descriptor);
 
         cv::Mat src = convertToGray(frame);
         mCameraResolution = src.size();
 
-        const auto keypoints = mKeypointDetector->detect(src);
+        auto keypoints = mKeypointDetector->detect(src);
         if (keypoints.size() < kMinRequiredKeypoints)
         {
             return Status::NOT_ENOUGH_KEYPOINTS;
@@ -93,7 +145,7 @@ public:
         mKeypointTracker->setPreviousFrame(src);
         mImageCells = std::make_unique<NonOverlappingGrid>(src.rows, src.cols, mConfig.keypointDetector.numberOfImageGridRows, mConfig.keypointDetector.numberOfImageGridCols);
 
-        cv::Mat segmentationMap = segmentationHandle.valid() ? segmentationHandle.get() : segment(frame);
+        cv::Mat segmentationMap = segmentationHandle.valid() ? segmentationHandle.get() : segment(frame, descriptor);
 
         if (segmentationMap.empty())
         {
@@ -107,6 +159,19 @@ public:
 
         mCurrentPose.rotation = cv::Matx33f::eye();
         mCurrentPose.translation = cv::Matx31f::zeros();
+        if (mConfig.loopClosureEnabled)
+        {
+            mBackend = std::make_unique<Backend>(mConfig.camera);
+            mBackend->setTrajectoryUpdateCallback(mCallback);
+            BackendFrame observation;
+            if (!descriptor.empty())
+            {
+                observation.descriptor = std::move(descriptor);
+                observation.gray = ownedGray(src);
+                observation.corners = std::move(keypoints);
+            }
+            submit(std::move(observation));
+        }
         pose = mCurrentPose;
 
         this->isInitialized = true;
@@ -131,7 +196,8 @@ public:
             return Status::INVALID_FRAME;
         }
 
-        auto segmentationHandle = startSegmentation(frame);
+        cv::Mat descriptor;
+        auto segmentationHandle = startSegmentation(frame, descriptor);
 
         cv::Mat currentFrame = convertToGray(frame);
 
@@ -169,6 +235,10 @@ public:
         if (hCost < fCost)
         {
             // Very small translation. We output the last estimated pose
+            if (mBackend)
+            {
+                mCurrentPose = submit(std::nullopt);
+            }
             pose = mCurrentPose;
             return Status::FRAME_SKIPPED;
         }
@@ -183,21 +253,22 @@ public:
 
         for (size_t i=0; i < undistortedPreviousKeypoints.size(); i++)
         {
-            if (mask.data[i] == 1)
+            if (mask.data[i])
             {
                 previousInliers.push_back(undistortedPreviousKeypoints[i]);
                 currentInliers.push_back(undistortedCurrentKeypoints[i]);
             }
         }
-        const cv::Matx33f moreAccurateFundamentalMatrix = estimateFundamentalMatrix(previousInliers, currentInliers, 0.5, mask);
-        const auto estimatedMotion = mMotionEstimator->estimate(moreAccurateFundamentalMatrix, previousInliers, currentInliers, mask);
-        const auto keypoints = mKeypointDetector->detect(currentFrame);
+        cv::Mat refinedMask;
+        const cv::Matx33f moreAccurateFundamentalMatrix = estimateFundamentalMatrix(previousInliers, currentInliers, 0.5, refinedMask);
+        const auto estimatedMotion = mMotionEstimator->estimate(moreAccurateFundamentalMatrix, previousInliers, currentInliers, refinedMask);
+        auto keypoints = mKeypointDetector->detect(currentFrame);
         if (keypoints.size() < kMinRequiredKeypoints)
         {
             return Status::NOT_ENOUGH_KEYPOINTS;
         }
 
-        cv::Mat segmentationMap = segmentationHandle.valid() ? segmentationHandle.get() : segment(frame);
+        cv::Mat segmentationMap = segmentationHandle.valid() ? segmentationHandle.get() : segment(frame, descriptor);
 
         if (segmentationMap.empty())
         {
@@ -213,14 +284,34 @@ public:
             return Status::SCALE_ESTIMATION_FAILURE;
         }
 
-        cv::Matx33f RotInv = estimatedMotion.rotation.t();
-        cv::Matx31f TansInv = -RotInv * estimatedMotion.translation;
-        mCurrentPose.translation += scaleFactor.value() * (mCurrentPose.rotation * TansInv);
-        mCurrentPose.rotation = mCurrentPose.rotation * RotInv;
+        const auto rotation = estimatedMotion.rotation.t();
+        const auto translation = -rotation * estimatedMotion.translation;
+        const cv::Mat staticMask = mSemanticSegmentor->getStaticMask(segmentationMap);
+        auto nextKeypoints = mKeypointSampler->run(keypoints, *mImageCells, staticMask, mConfig.keypointDetector.maxNumberOfPoints);
+        if (mBackend)
+        {
+            BackendFrame observation;
+            observation.previousFromCurrent = {rotation, scaleFactor.value() * translation};
+            if (!descriptor.empty())
+            {
+                const auto& rawCurrent = mConfig.camera.distortions ? currentKeypoints : undistortedCurrentKeypoints;
+                observation.tracks = loopTracks(rawCurrent, mask, refinedMask, staticMask);
+                observation.descriptor = std::move(descriptor);
+                observation.gray = ownedGray(currentFrame);
+                observation.corners = std::move(keypoints);
+            }
+            observation.previousPoints = std::move(previousInliers);
+            observation.currentPoints = std::move(currentInliers);
+            observation.inlierMask = std::move(refinedMask);
+            mCurrentPose = submit(std::move(observation));
+        }
+        else
+        {
+            mCurrentPose.translation += scaleFactor.value() * (mCurrentPose.rotation * translation);
+            mCurrentPose.rotation = mCurrentPose.rotation * rotation;
+        }
 
-        // Prepare for next frame
-        cv::Mat staticMask = mSemanticSegmentor->getStaticMask(segmentationMap);
-        mPreviousKeypoints = mKeypointSampler->run(keypoints, *mImageCells, staticMask, mConfig.keypointDetector.maxNumberOfPoints);
+        mPreviousKeypoints = std::move(nextKeypoints);
         mKeypointTracker->step();
         mScaleEstimator->step();
 
@@ -256,6 +347,35 @@ public:
         }
     }
 
+    std::vector<LoopTrack> loopTracks(const std::vector<cv::Point2f>& current, const cv::Mat& mask,
+                                      const cv::Mat& refinedMask, const cv::Mat& staticMask) const
+    {
+        std::vector<LoopTrack> tracks;
+        tracks.reserve(refinedMask.total());
+        std::size_t inlier = 0;
+        for (std::size_t i = 0; i < current.size(); ++i)
+        {
+            if (!mask.data[i])
+            {
+                continue;
+            }
+            // The second mask indexes only the first-pass inliers.
+            const auto& pixel = current[i];
+            if (refinedMask.data[inlier] && staticMask.at<uchar>(static_cast<int>(pixel.y), static_cast<int>(pixel.x)))
+            {
+                tracks.push_back({mPreviousKeypoints[i], pixel});
+            }
+            ++inlier;
+        }
+        return tracks;
+    }
+
+    cv::Mat ownedGray(const cv::Mat& gray) const
+    {
+        // Gray input aliases the caller's camera buffer. Converted images already own their pixels.
+        return mConfig.camera.pixelFormat == PixelFormat::Gray ? gray.clone() : gray;
+    }
+
     cv::Mat convertToGray(const cv::Mat& frame) const
     {
         cv::Mat src;
@@ -279,6 +399,16 @@ public:
 ArmVo::ArmVo(const ArmVoConfig& config)
 {
     mImpl = std::make_shared<Impl>(config);
+}
+
+void ArmVo::setTrajectoryUpdateCallback(TrajectoryUpdateCallback callback)
+{
+    mImpl->setTrajectoryUpdateCallback(std::move(callback));
+}
+
+void ArmVo::waitForBackend()
+{
+    mImpl->waitForBackend();
 }
 
 Status ArmVo::initialize(const cv::Mat& frame, Pose& pose)

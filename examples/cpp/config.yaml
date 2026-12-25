@@ -24,3 +24,6 @@ Keypoint_Detector:
 
 Keypoint_Tracker:
   window_size: 15
+
+Loop_Closure:
+  enabled: false

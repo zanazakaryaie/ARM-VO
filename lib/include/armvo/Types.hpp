@@ -61,6 +61,8 @@ struct ArmVoConfig
     KeypointTrackerConfig keypointTracker;
     /// Maximum expected vehicle speed in km/h, used to reject impossible scale estimates
     float maxVehicleSpeed = 90;
+    /// Enable asynchronous loop closure and pose graph optimization.
+    bool loopClosureEnabled = false;
 
     /// @brief Loads ARM-VO configuration from a YAML or JSON file
     /// @param filepath Path to a configuration file
