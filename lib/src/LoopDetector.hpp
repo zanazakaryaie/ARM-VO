@@ -42,6 +42,9 @@ public:
                                           const std::vector<LoopTrack>& tracks, const Pose& previousFromCurrent,
                                           const LoopPoseEstimator& estimator);
 
+    /// @brief Allow the next match to be reported if the last loop was rejected.
+    void rejectLoop();
+
 private:
     class Impl;
     std::shared_ptr<Impl> mImpl;

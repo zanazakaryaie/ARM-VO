@@ -66,6 +66,11 @@ public:
         mMinFrameGap = minFrameGap;
     }
 
+    void rejectLoop()
+    {
+        mWasMatching = false;
+    }
+
     std::optional<PoseConstraint> observe(const cv::Mat& descriptor, const cv::Mat& gray,
                                           const std::vector<Keypoint>& corners, const std::vector<LoopTrack>& tracks,
                                           const Pose& motion, const LoopPoseEstimator& estimator)
@@ -272,6 +277,11 @@ private:
 LoopDetector::LoopDetector(double minSimilarity, int minFrameGap)
 {
     mImpl = std::make_shared<Impl>(minSimilarity, minFrameGap);
+}
+
+void LoopDetector::rejectLoop()
+{
+    mImpl->rejectLoop();
 }
 
 std::optional<PoseConstraint> LoopDetector::observe(const cv::Mat& descriptor, const cv::Mat& gray,

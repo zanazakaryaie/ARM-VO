@@ -22,6 +22,7 @@ else()
     list(FILTER LIB_SOURCES EXCLUDE REGEX ".*/SemanticSegmentorTensorRT\\.(cpp|hpp)$")
 endif()
 
+find_package(Threads REQUIRED)
 add_library(ArmVO SHARED)
 target_sources(ArmVO PRIVATE ${LIB_SOURCES})
 target_include_directories(ArmVO
@@ -39,6 +40,7 @@ target_link_libraries(ArmVO
     PUBLIC
         opencv_core
     PRIVATE
+        Threads::Threads
         gtsam
         opencv_imgproc
         opencv_video

@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstddef>
+#include <functional>
 #include <memory>
+#include <vector>
 
 #include <armvo/Types.hpp>
 
@@ -18,6 +21,11 @@ public:
 
     ArmVo(const ArmVo&) = delete;
     ArmVo& operator=(const ArmVo&) = delete;
+
+    /// @brief Corrected poses in frame order and their zero-based start index.
+    /// @note Replace only the supplied range. Earlier poses remain unchanged.
+    /// @note Initialization is frame zero. Skipped frames count, failed calls do not.
+    using TrajectoryUpdateCallback = std::function<void(const std::vector<Pose>&, std::size_t)>;
 
     /// @brief Initializes tracking from the first frame and sets pose to identity
     /// @param frame Input image. Expected type is CV_8UC1 for Gray and CV_8UC3 for RGB/BGR
