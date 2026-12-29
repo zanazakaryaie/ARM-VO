@@ -2,6 +2,7 @@
 #include "TrajectoryPlotter.hpp"
 
 #include <mutex>
+#include <utility>
 
 #include <opencv2/highgui.hpp>
 
@@ -18,8 +19,8 @@ class Plotter::Impl
 public:
     void update(const cv::Mat& frame, const armvo::Pose& pose, const armvo::Pose* gt = nullptr)
     {
+        cv::Mat nextFrame = frame.clone();
         std::scoped_lock lock(mMutex);
-        mFrame = frame.clone();
         if (gt)
         {
             mTrajectory.submit(pose, *gt);
@@ -28,6 +29,7 @@ public:
         {
             mTrajectory.submit(pose);
         }
+        mFrame = std::move(nextFrame);
     }
 
     void updateHistory(const std::vector<armvo::Pose>& poses, std::size_t firstFrameIndex)

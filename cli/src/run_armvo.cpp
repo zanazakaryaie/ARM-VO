@@ -117,6 +117,10 @@ public:
         }
 
         auto config = armvo::ArmVoConfig::load(configFilepath);
+        const std::string statsPath = result.count("stats_output_file") ? result["stats_output_file"].as<std::string>() : "";
+        prepareOutputFile(statsPath);
+        prepareOutputFile(trajectoryPath);
+
         armvo::ArmVo VO(config);
         if (config.loopClosureEnabled)
         {
@@ -127,7 +131,6 @@ public:
             });
         }
 
-        const std::string statsPath = result.count("stats_output_file") ? result["stats_output_file"].as<std::string>() : "";
         mEstimatedPoses.reserve(filepaths.size());
         mFrameProcessingTimes.reserve(filepaths.size());
         const bool isDisplayEnabled = result["display"].as<bool>();
@@ -175,6 +178,22 @@ public:
     }
 
 private:
+
+    static void prepareOutputFile(const fs::path& path)
+    {
+        if (path.empty())
+        {
+            return;
+        }
+        if (!path.has_filename() || fs::is_directory(path))
+        {
+            throw std::invalid_argument("Expected an output filename: " + path.string());
+        }
+        if (path.has_parent_path())
+        {
+            fs::create_directories(path.parent_path());
+        }
+    }
 
     bool processFrame(armvo::ArmVo& VO, const std::string& filepath, armvo::PixelFormat pixelFormat)
     {

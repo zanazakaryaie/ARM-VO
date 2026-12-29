@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <stdexcept>
 
 #include <opencv2/imgproc.hpp>
@@ -38,6 +39,12 @@ class TrajectoryPlotter::Impl
 public:
     void submit(const armvo::Pose& pose, const armvo::Pose* gt = nullptr)
     {
+        validateTranslation(pose.translation);
+        if (gt)
+        {
+            validateTranslation(gt->translation);
+        }
+
         mEstimated.push_back(pose.translation);
         mBounds.include(pose.translation);
         if (gt)
@@ -57,6 +64,10 @@ public:
         if (firstFrameIndex > count || poses.size() > count - firstFrameIndex)
         {
             throw std::out_of_range("Pose correction exceeds the estimated trajectory");
+        }
+        for (const auto& pose : poses)
+        {
+            validateTranslation(pose.translation);
         }
         for (std::size_t i = 0; i < poses.size(); ++i)
         {
@@ -86,6 +97,14 @@ public:
     }
 
 private:
+    static void validateTranslation(const cv::Matx31f& translation)
+    {
+        if (!std::isfinite(translation(0)) || !std::isfinite(translation(1)) || !std::isfinite(translation(2)))
+        {
+            throw std::invalid_argument("Pose translation must contain only finite coordinates");
+        }
+    }
+
     void drawTrajectory(cv::Mat& image, const std::vector<cv::Matx31f>& trajectory,
                         float scale, cv::Scalar color) const
     {

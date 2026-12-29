@@ -64,6 +64,34 @@ TEST_CASE("TrajectoryPlotter rescales corrected estimates and preserves ground t
     CHECK(cv::norm(corrected, expected.render(), cv::NORM_INF) == 0);
 }
 
+TEST_CASE("TrajectoryPlotter rejects non-finite submissions without appending either pose")
+{
+    armvo::tools::TrajectoryPlotter plotter;
+    const auto valid = pose(1, 2);
+    auto invalid = valid;
+    invalid.translation(0) = std::numeric_limits<float>::quiet_NaN();
+    CHECK_THROWS_AS(plotter.submit(invalid), std::invalid_argument);
+    CHECK_THROWS_AS(plotter.submit(invalid, valid), std::invalid_argument);
+
+    invalid = valid;
+    invalid.translation(1) = std::numeric_limits<float>::infinity();
+    CHECK_THROWS_AS(plotter.submit(valid, invalid), std::invalid_argument);
+    CHECK_THROWS_AS(plotter.updateHistory({valid}), std::out_of_range);
+    CHECK(cv::norm(plotter.render(), cv::NORM_INF) == 0);
+}
+
+TEST_CASE("TrajectoryPlotter rejects a non-finite correction without applying earlier poses")
+{
+    armvo::tools::TrajectoryPlotter plotter;
+    plotter.submit(pose(0, 0));
+    plotter.submit(pose(1, 2));
+    const cv::Mat before = plotter.render();
+
+    const auto invalid = pose(0, -std::numeric_limits<float>::infinity());
+    REQUIRE_THROWS_AS(plotter.updateHistory({pose(100, 0), invalid}), std::invalid_argument);
+    CHECK(cv::norm(before, plotter.render(), cv::NORM_INF) == 0);
+}
+
 TEST_CASE("TrajectoryPlotter rejects invalid corrections without changing the plot")
 {
     armvo::tools::TrajectoryPlotter plotter;
