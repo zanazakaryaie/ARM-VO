@@ -68,6 +68,10 @@ Download the [color odometry images](https://s3.eu-central-1.amazonaws.com/avg-k
 
 To evaluate accuracy, download the [ground-truth poses](https://s3.eu-central-1.amazonaws.com/avg-kitti/data_odometry_poses.zip) and add `--gt_poses=path/to/poses/00.txt` to the above command.
 
+Add `--trajectory_output_file=results/trajectory.png` (or `-t results/trajectory.jpg`) to save the final trajectory after any loop-closure corrections. OpenCV selects the image format from the file extension. The CLI accepts absolute paths or paths relative to the working directory and creates missing parent directories.
+
+The estimate appears in red and ground truth in green when supplied. Use `--display=false` to save the image without opening windows.
+
 The CLI reports FPS stats and accuracy (when ground truth is provided); see `--help` for additional options.
 
 ## How to use ARM-VO in your project?

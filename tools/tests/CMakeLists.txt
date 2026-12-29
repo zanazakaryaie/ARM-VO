@@ -6,6 +6,10 @@ add_executable(test_error_estimator test_error_estimator.cpp)
 target_link_libraries(test_error_estimator PRIVATE Catch2::Catch2WithMain ArmVOtools)
 catch_discover_tests(test_error_estimator)
 
-set_target_properties(test_file_tools test_error_estimator PROPERTIES
+add_executable(test_trajectory_plotter test_trajectory_plotter.cpp)
+target_link_libraries(test_trajectory_plotter PRIVATE Catch2::Catch2WithMain ArmVOtools)
+catch_discover_tests(test_trajectory_plotter)
+
+set_target_properties(test_file_tools test_error_estimator test_trajectory_plotter PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 )

@@ -14,11 +14,13 @@
 #include <vector>
 
 #include <opencv2/core/persistence.hpp>
+#include <opencv2/highgui.hpp>
+#include <opencv2/imgcodecs.hpp>
 
 #include "cxxopts.hpp"
 
 #include <armvo/ARM_VO.hpp> 
-#include <armvo/tools/Plotter.hpp>
+#include <armvo/tools/TrajectoryPlotter.hpp>
 #include <armvo/tools/FileTools.hpp>
 #include <armvo/tools/ErrorEstimator.hpp>
 
@@ -46,7 +48,7 @@ class CLI
     std::vector<armvo::Pose> mGroundTruthPoses;
     armvo::tools::ErrorEstimator mErrorEstimator;
     int32_t mCurrentFrameIndex = -1;
-    armvo::tools::Plotter mPlotter;
+    armvo::tools::TrajectoryPlotter mPlotter;
     std::mutex mCorrectionMutex;
     std::vector<std::pair<std::size_t, std::vector<armvo::Pose>>> mCorrections;
 
@@ -64,6 +66,8 @@ public:
             ("g,gt_poses", "Path to .txt file that stores the ground-truth poses (optional)", cxxopts::value<std::string>())
             ("d,display", "Enable/Disable the camera view and trajectory", cxxopts::value<bool>()->default_value("true"))
             ("s,stats_output_file", "Write summary statistics to a JSON file", cxxopts::value<std::string>())
+            ("t,trajectory_output_file", "Save the final trajectory as an image. The extension selects the format.",
+             cxxopts::value<std::string>())
             ("help", "Print help");
 
         auto result = options.parse(argc, argv);
@@ -78,6 +82,16 @@ public:
         {
             std::cerr << "Missing arguments! Run with --help to see the required arguments" << std::endl;
             return -1;
+        }
+
+        std::string trajectoryPath;
+        if (result.count("trajectory_output_file"))
+        {
+            trajectoryPath = result["trajectory_output_file"].as<std::string>();
+            if (!cv::haveImageWriter(trajectoryPath))
+            {
+                throw std::invalid_argument("Unsupported trajectory image format: " + trajectoryPath);
+            }
         }
 
         std::string imageDir = fs::canonical(result["image_folder"].as<std::string>());
@@ -116,7 +130,8 @@ public:
         const std::string statsPath = result.count("stats_output_file") ? result["stats_output_file"].as<std::string>() : "";
         mEstimatedPoses.reserve(filepaths.size());
         mFrameProcessingTimes.reserve(filepaths.size());
-        bool isDisplayEnabled = result["display"].as<bool>();
+        const bool isDisplayEnabled = result["display"].as<bool>();
+        const bool plotTrajectory = isDisplayEnabled || !trajectoryPath.empty();
         for (const auto& filepath : filepaths)
         {
             std::cout << "\rProcessing frame " << mCurrentFrameIndex+1 << "/" << filepaths.size()-1 << " " << std::flush;
@@ -125,23 +140,23 @@ public:
             {
                 return -1;
             }
-            if (isDisplayEnabled)
+            if (plotTrajectory)
             {
                 updatePlotter();
             }
             if (config.loopClosureEnabled)
             {
-                applyCorrections(isDisplayEnabled);
+                applyCorrections(plotTrajectory);
             }
             if (isDisplayEnabled)
             {
-                mPlotter.plot();
+                display();
             }
         }
         VO.waitForBackend();
-        if (applyCorrections(isDisplayEnabled) && isDisplayEnabled)
+        if (applyCorrections(plotTrajectory) && isDisplayEnabled)
         {
-            mPlotter.plot();
+            display();
         }
         std::cout << "\nFinished" << std::endl;
 
@@ -150,6 +165,10 @@ public:
         if (!statsPath.empty())
         {
             writeStats(statsPath, stats);
+        }
+        if (!trajectoryPath.empty())
+        {
+            armvo::tools::FileTools::saveImage(trajectoryPath, mPlotter.render());
         }
 
         return 0;
@@ -245,14 +264,14 @@ private:
         return true;
     }
 
-    bool applyCorrections(bool display)
+    bool applyCorrections(bool plotTrajectory)
     {
         std::scoped_lock lock(mCorrectionMutex);
         const bool updated = !mCorrections.empty();
         for (const auto& [first, poses] : mCorrections)
         {
             std::copy(poses.begin(), poses.end(), mEstimatedPoses.begin() + first);
-            if (display)
+            if (plotTrajectory)
             {
                 mPlotter.updateHistory(poses, first);
             }
@@ -266,12 +285,19 @@ private:
     {
         if (!mGroundTruthPoses.empty())
         {
-            mPlotter.update(mFrame, mEstimatedPoses.back(), mGroundTruthPoses[mCurrentFrameIndex]);
+            mPlotter.submit(mEstimatedPoses.back(), mGroundTruthPoses[mCurrentFrameIndex]);
         }
         else
         {
-            mPlotter.update(mFrame, mEstimatedPoses.back());
+            mPlotter.submit(mEstimatedPoses.back());
         }
+    }
+
+    void display() const
+    {
+        cv::imshow("Frame", mFrame);
+        cv::imshow("Trajectory", mPlotter.render());
+        cv::waitKey(1);
     }
 
     Stats calculateStats()
