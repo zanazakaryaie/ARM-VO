@@ -80,6 +80,17 @@ void writeConfigFile(const fs::path& filepath, const std::string& content)
     file << content;
 }
 
+void checkLoopClosureRequested(const fs::path& path)
+{
+#if ARMVO_ENABLE_LOOP_CLOSURE
+    CHECK(armvo::ArmVoConfig::load(path.string()).loopClosureEnabled);
+#else
+    CHECK_THROWS_WITH(armvo::ArmVoConfig::load(path.string()),
+                      Catch::Matchers::Contains("Loop closure is not available") &&
+                      Catch::Matchers::Contains("-DENABLE_LOOP_CLOSURE=ON"));
+#endif
+}
+
 }
 
 
@@ -127,7 +138,7 @@ TEST_CASE("ArmVoConfig")
         for (const auto value : {"true", "True", "TRUE", "tRuE", "1"})
         {
             writeConfigFile(path, config + value + "\n");
-            CHECK(armvo::ArmVoConfig::load(path.string()).loopClosureEnabled);
+            checkLoopClosureRequested(path);
         }
         for (const auto value : {"false", "False", "FALSE", "fAlSe", "0"})
         {
@@ -148,7 +159,7 @@ TEST_CASE("ArmVoConfig")
             "Keypoint_Tracker": {"window_size": 15},
             "Loop_Closure": {"enabled": )";
         writeConfigFile(path, config + "true}}");
-        CHECK(armvo::ArmVoConfig::load(path.string()).loopClosureEnabled);
+        checkLoopClosureRequested(path);
         writeConfigFile(path, config + "false}}");
         CHECK_FALSE(armvo::ArmVoConfig::load(path.string()).loopClosureEnabled);
     }

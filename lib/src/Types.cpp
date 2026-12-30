@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <opencv2/core/persistence.hpp>
 #include "Types.hpp"
+#include "ConfigValidation.hpp"
 
 namespace armvo
 {
@@ -118,6 +119,7 @@ ArmVoConfig ArmVoConfig::load(const std::string& filepath)
         }
     }
 
+    validateLoopClosure(config);
     fs.release();
 
     return config;

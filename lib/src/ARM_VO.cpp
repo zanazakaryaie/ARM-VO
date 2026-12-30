@@ -6,7 +6,10 @@
 #include <vector>
 
 #include "ARM_VO.hpp"
+#include "ConfigValidation.hpp"
+#if ARMVO_ENABLE_LOOP_CLOSURE
 #include "Backend.hpp"
+#endif
 #include "KeypointDetector.hpp"
 #include "KeypointTracker.hpp"
 #include "Geometry.hpp"
@@ -36,7 +39,9 @@ class ArmVo::Impl
     std::vector<cv::Point2f> mPreviousKeypoints;
     Pose mCurrentPose;
     TrajectoryUpdateCallback mCallback;
+#if ARMVO_ENABLE_LOOP_CLOSURE
     std::unique_ptr<Backend> mBackend;
+#endif
     static const uint32_t kMinRequiredKeypoints = 200;
 
 public:
@@ -45,6 +50,7 @@ public:
 
     Impl(const ArmVoConfig& config) : mConfig(config)
     {
+        validateLoopClosure(config);
         if (config.keypointDetector.numberOfImageGridCols == 0 || config.keypointDetector.numberOfImageGridRows == 0)
         {
             throw std::logic_error("number of grid rows or cols cannot be zero");
@@ -63,14 +69,17 @@ public:
     void setTrajectoryUpdateCallback(TrajectoryUpdateCallback callback)
     {
         mCallback = std::move(callback);
+#if ARMVO_ENABLE_LOOP_CLOSURE
         if (mBackend)
         {
             mBackend->setTrajectoryUpdateCallback(mCallback);
         }
+#endif
     }
 
     void waitForBackend()
     {
+#if ARMVO_ENABLE_LOOP_CLOSURE
         if (!mBackend)
         {
             return;
@@ -85,8 +94,10 @@ public:
             mBackend.reset();
             throw;
         }
+#endif
     }
 
+#if ARMVO_ENABLE_LOOP_CLOSURE
     Pose submit(std::optional<BackendFrame> frame)
     {
         try
@@ -100,10 +111,11 @@ public:
             throw;
         }
     }
+#endif
 
     cv::Mat segment(const cv::Mat& frame, cv::Mat& descriptor)
     {
-        if (mConfig.loopClosureEnabled)
+        if (ARMVO_ENABLE_LOOP_CLOSURE && mConfig.loopClosureEnabled)
         {
             return mSemanticSegmentor->segment(frame, mConfig.camera.pixelFormat, descriptor);
         }
@@ -121,8 +133,10 @@ public:
 
     Status initialize(const cv::Mat& frame, Pose& pose)
     {
+#if ARMVO_ENABLE_LOOP_CLOSURE
         waitForBackend();
         mBackend.reset();
+#endif
         this->isInitialized = false; // so that update won't work if re-initializing fails
 
         if (!isFrameValid(frame))
@@ -159,6 +173,7 @@ public:
 
         mCurrentPose.rotation = cv::Matx33f::eye();
         mCurrentPose.translation = cv::Matx31f::zeros();
+#if ARMVO_ENABLE_LOOP_CLOSURE
         if (mConfig.loopClosureEnabled)
         {
             mBackend = std::make_unique<Backend>(mConfig.camera);
@@ -172,6 +187,7 @@ public:
             }
             submit(std::move(observation));
         }
+#endif
         pose = mCurrentPose;
 
         this->isInitialized = true;
@@ -235,10 +251,12 @@ public:
         if (hCost < fCost)
         {
             // Very small translation. We output the last estimated pose
+#if ARMVO_ENABLE_LOOP_CLOSURE
             if (mBackend)
             {
                 mCurrentPose = submit(std::nullopt);
             }
+#endif
             pose = mCurrentPose;
             return Status::FRAME_SKIPPED;
         }
@@ -288,6 +306,7 @@ public:
         const auto translation = -rotation * estimatedMotion.translation;
         const cv::Mat staticMask = mSemanticSegmentor->getStaticMask(segmentationMap);
         auto nextKeypoints = mKeypointSampler->run(keypoints, *mImageCells, staticMask, mConfig.keypointDetector.maxNumberOfPoints);
+#if ARMVO_ENABLE_LOOP_CLOSURE
         if (mBackend)
         {
             BackendFrame observation;
@@ -306,6 +325,7 @@ public:
             mCurrentPose = submit(std::move(observation));
         }
         else
+#endif
         {
             mCurrentPose.translation += scaleFactor.value() * (mCurrentPose.rotation * translation);
             mCurrentPose.rotation = mCurrentPose.rotation * rotation;
@@ -347,6 +367,7 @@ public:
         }
     }
 
+#if ARMVO_ENABLE_LOOP_CLOSURE
     std::vector<LoopTrack> loopTracks(const std::vector<cv::Point2f>& current, const cv::Mat& mask,
                                       const cv::Mat& refinedMask, const cv::Mat& staticMask) const
     {
@@ -375,6 +396,7 @@ public:
         // Gray input aliases the caller's camera buffer. Converted images already own their pixels.
         return mConfig.camera.pixelFormat == PixelFormat::Gray ? gray.clone() : gray;
     }
+#endif
 
     cv::Mat convertToGray(const cv::Mat& frame) const
     {

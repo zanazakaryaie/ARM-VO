@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(ARM_VO VERSION 2.1.0 LANGUAGES C CXX)
+project(ARM_VO VERSION 2.2.0 LANGUAGES C CXX)
 
 if(NOT DEFINED ARMVO_BUILD_ROOT)
     set(ARMVO_BUILD_ROOT "${PROJECT_BINARY_DIR}")
@@ -16,6 +16,7 @@ endif()
 option(BUILD_TESTS "Build the tests" OFF)
 option(BUILD_PYTHON_BINDINGS "Build Python bindings" OFF)
 option(BUILD_TOOLS "Build the tools library" ON)
+option(ENABLE_LOOP_CLOSURE "Build loop closure and pose graph optimization" ON)
 set(INFERENCE_BACKEND "AUTO" CACHE STRING "Inference backend: AUTO, NCNN, or TENSORRT")
 set_property(CACHE INFERENCE_BACKEND PROPERTY STRINGS AUTO NCNN TENSORRT)
 

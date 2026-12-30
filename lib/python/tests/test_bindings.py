@@ -1,3 +1,4 @@
+import os
 import tempfile
 import textwrap
 import unittest
@@ -7,6 +8,8 @@ from pathlib import Path
 import numpy as np
 
 import armvo
+
+LOOP_CLOSURE_AVAILABLE = os.environ.get("ARMVO_ENABLE_LOOP_CLOSURE", "1") == "1"
 
 
 def make_config(pixel_format=armvo.PixelFormat.GRAY):
@@ -79,6 +82,10 @@ class TestBindings(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "config.yaml"
             path.write_text(config_text)
+            if not LOOP_CLOSURE_AVAILABLE:
+                with self.assertRaisesRegex(ValueError, "-DENABLE_LOOP_CLOSURE=ON"):
+                    armvo.ArmVoConfig.load(str(path))
+                path.write_text(config_text.replace("enabled: true", "enabled: false"))
             config = armvo.ArmVoConfig.load(str(path))
 
         self.assertEqual(config.camera.pixel_format, armvo.PixelFormat.BGR)
@@ -88,7 +95,7 @@ class TestBindings(unittest.TestCase):
         self.assertEqual(config.keypoint_detector.number_of_image_grid_cols, 10)
         self.assertEqual(config.keypoint_tracker.window_size, 21)
         self.assertEqual(config.max_vehicle_speed, 80)
-        self.assertTrue(config.loop_closure_enabled)
+        self.assertEqual(config.loop_closure_enabled, LOOP_CLOSURE_AVAILABLE)
         np.testing.assert_allclose(
             config.camera.intrinsics,
             np.array([[718.856, 0.0, 607.1928], [0.0, 718.856, 185.2157], [0.0, 0.0, 1.0]], dtype=np.float32),
@@ -123,6 +130,10 @@ class TestBindings(unittest.TestCase):
     def test_trajectory_callback_lifetime_and_wait(self):
         config = make_config()
         config.loop_closure_enabled = True
+        if not LOOP_CLOSURE_AVAILABLE:
+            with self.assertRaisesRegex(ValueError, "-DENABLE_LOOP_CLOSURE=ON"):
+                armvo.ArmVo(config)
+            config.loop_closure_enabled = False
         vo = armvo.ArmVo(config)
         vo.wait_for_backend()
         updates = []

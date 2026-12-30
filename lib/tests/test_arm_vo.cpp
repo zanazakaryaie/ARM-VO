@@ -118,11 +118,12 @@ TEST_CASE("ArmVo initializes pose from a valid textured frame")
     CHECK_FALSE(vo.isInitialized());
 }
 
-TEST_CASE("ArmVo loop closure is optional and starts a fresh sequence on initialization")
+TEST_CASE("ArmVo respects loop closure support for manually created configs")
 {
     auto config = makeConfig();
     REQUIRE_FALSE(config.loopClosureEnabled);
     config.loopClosureEnabled = true;
+#if ARMVO_ENABLE_LOOP_CLOSURE
     armvo::ArmVo vo(config);
     armvo::Pose pose;
     vo.waitForBackend();
@@ -133,4 +134,7 @@ TEST_CASE("ArmVo loop closure is optional and starts a fresh sequence on initial
     REQUIRE(vo.initialize(frame, pose) == armvo::Status::SUCCESS);
     vo.waitForBackend();
     checkIdentityPose(pose);
+#else
+    CHECK_THROWS_WITH(armvo::ArmVo(config), Catch::Matchers::Contains("-DENABLE_LOOP_CLOSURE=ON"));
+#endif
 }
