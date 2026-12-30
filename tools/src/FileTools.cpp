@@ -90,6 +90,19 @@ cv::Mat FileTools::loadImage(const std::string& filepath, PixelFormat desiredPix
     return image;
 }
 
+void FileTools::saveImage(const std::string& filepath, const cv::Mat& image)
+{
+    const auto parent = fs::path(filepath).parent_path();
+    if (!parent.empty())
+    {
+        fs::create_directories(parent);
+    }
+    if (!cv::imwrite(filepath, image))
+    {
+        throw std::runtime_error("Failed to save image to " + filepath);
+    }
+}
+
 std::vector<armvo::Pose> FileTools::loadKittiGroundTruthPoses(const std::string& filepath)
 {
     if (!fs::exists(filepath))

@@ -194,6 +194,44 @@ TEST_CASE("FileTools::loadImage(Gray) loads single-channel and matches OpenCV BG
     CHECK(got == exp);
 }
 
+TEST_CASE("FileTools::saveImage creates missing parents and saves to an absolute path")
+{
+    TempDir tmp;
+    const auto path = fs::absolute(tmp.path()) / "results" / "sequence" / "trajectory.png";
+    const cv::Mat image(8, 12, CV_8UC3, cv::Scalar(11, 22, 33));
+
+    armvo::tools::FileTools::saveImage(path.string(), image);
+    const auto saved = cv::imread(path.string());
+    REQUIRE_FALSE(saved.empty());
+    CHECK(cv::norm(saved, image, cv::NORM_INF) == 0);
+}
+
+TEST_CASE("FileTools::saveImage writes a JPEG at a relative path")
+{
+    TempDir tmp;
+    const auto path = tmp.path() / "plots" / "trajectory.jpg";
+    const cv::Mat image(8, 12, CV_8UC3, cv::Scalar(11, 22, 33));
+
+    armvo::tools::FileTools::saveImage(fs::relative(path).string(), image);
+    REQUIRE(cv::imread(path.string()).size() == image.size());
+    std::ifstream file(path, std::ios::binary);
+    CHECK(file.get() == 0xff);
+    CHECK(file.get() == 0xd8);
+}
+
+TEST_CASE("FileTools::saveImage reports directory and write failures")
+{
+    TempDir tmp;
+    const cv::Mat image(8, 12, CV_8UC3, cv::Scalar(0));
+    const auto file = tmp.path() / "file";
+    writeTextFile(file, "existing file");
+    CHECK_THROWS_AS(armvo::tools::FileTools::saveImage((file / "plot.png").string(), image), fs::filesystem_error);
+
+    const auto directory = tmp.path() / "directory.png";
+    fs::create_directory(directory);
+    CHECK_THROWS_AS(armvo::tools::FileTools::saveImage(directory.string(), image), std::runtime_error);
+}
+
 TEST_CASE("FileTools::loadKittiGroundTruthPoses throws if file does not exist")
 {
     std::string missingGtFile;

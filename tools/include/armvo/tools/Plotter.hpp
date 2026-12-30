@@ -9,7 +9,8 @@ namespace armvo::tools
 {
 
 /// @brief Window plotter for image frames and estimated trajectory
-class Plotter
+/// @deprecated Use TrajectoryPlotter and display the rendered image with cv::imshow().
+class [[deprecated("Use TrajectoryPlotter instead")]] Plotter
 {
 public:
     Plotter();
