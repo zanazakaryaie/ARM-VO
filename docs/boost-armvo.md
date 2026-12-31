@@ -33,4 +33,4 @@ Keypoint_Detector:
   # rest of the config
 ```
 
-The sppedup may be small, though. Going below 300 keypoints can make ARM-VO more likely to lose tracking.
+The speedup may be small, though. Going below 300 keypoints can make ARM-VO more likely to lose tracking.

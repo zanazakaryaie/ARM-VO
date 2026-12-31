@@ -54,7 +54,7 @@ Keep the build directory so you can [uninstall ARM-VO](#uninstall) later.
 | `SEG_WIDTH` | `640` | [Segmentation](docs/segmentation.md) input width in pixels, a positive multiple of 32 | None |
 | `SEG_HEIGHT` | `320` | Segmentation input height in pixels, a positive multiple of 32 | None |
 | `SEG_PRECISION` | `fp32` | Segmentation model precision, either `fp32` or `fp16` | None |
-| `ENABLE_LOOP_CLOSURE` | `ON` | Enable or disable loop closure detection feature | GTSAM 4.3+ when enabled - automatically detected if available, otherwise fetched and built by CMake. |
+| `ENABLE_LOOP_CLOSURE` | `ON` | Enable or disable loop closure feature (Setting this to `ON` isn't enough to have loop closure. You need to also set `enabled: true` under `Loop_Closure` in your yaml config file) | GTSAM 4.3+ when enabled - automatically detected if available, otherwise fetched and built by CMake. |
 | `BUILD_TOOLS` | `ON` | Visualization, evaluation, and model conversion utilities | None |
 | `BUILD_CLI` | `ON` | Command-line tools; requires `BUILD_TOOLS=ON` | None |
 | `BUILD_PYTHON_BINDINGS` | `OFF` | Python API | `python3 -m pip install pybind11 numpy` |

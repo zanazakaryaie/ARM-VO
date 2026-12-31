@@ -20,4 +20,4 @@ Moving objects can fool the motion estimation algorithm. Even RANSAC can fail if
 Although a segmentation mask itself isn't particularly useful for loop detection, intermediate layers of the DNN provide feature maps that can be used to measure similarity between frames.
 
 ## 2- What Segmentation algorithm is used?
-ARM-VO uses BiSeNetV2 which is a popular model known for its runtime efficiency. Fortunately, I could find pre-trained weights on Cityscapes dataset [link](https://github.com/CoinCheung/BiSeNet) and results on KITTI are good enough.
+ARM-VO uses BiSeNetV2 which is a popular model known for its runtime efficiency. Fortunately, I could find pre-trained weights on Cityscapes dataset ([link](https://github.com/CoinCheung/BiSeNet)) and results on KITTI are good enough.
