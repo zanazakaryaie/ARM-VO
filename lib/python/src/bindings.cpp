@@ -271,7 +271,8 @@ PYBIND11_MODULE(armvo, module)
         .def_readwrite("keypoint_detector", &armvo::ArmVoConfig::keypointDetector)
         .def_readwrite("keypoint_tracker", &armvo::ArmVoConfig::keypointTracker)
         .def_readwrite("max_vehicle_speed", &armvo::ArmVoConfig::maxVehicleSpeed)
-        .def_readwrite("loop_closure_enabled", &armvo::ArmVoConfig::loopClosureEnabled);
+        .def_readwrite("loop_closure_enabled", &armvo::ArmVoConfig::loopClosureEnabled,
+                       "Enable loop closure. This setting has no effect if loop closure is unavailable.");
 
     py::class_<armvo::Pose>(module, "Pose")
         .def(py::init(&identityPose))
@@ -292,11 +293,14 @@ PYBIND11_MODULE(armvo, module)
                 delete vo;
             });
         }), py::arg("config"))
+        .def_static("is_loop_closure_available", &armvo::ArmVo::isLoopClosureAvailable,
+                    "Return whether this build of ARM-VO supports loop closure.")
         .def("set_trajectory_update_callback", &armvo::ArmVo::setTrajectoryUpdateCallback, py::arg("callback"),
              "Receive (poses, first_frame_index) on the backend thread. Pass None to unregister. "
-             "Do not call ArmVo methods from this callback.")
+             "Do not call ArmVo methods from this callback. Does nothing if loop closure is unavailable.")
         .def("wait_for_backend", &armvo::ArmVo::waitForBackend, py::call_guard<py::gil_scoped_release>(),
-             "Wait for submitted frames and corrections. A backend failure requires reinitialization.")
+             "Wait for submitted frames and corrections. Returns immediately if loop closure is unavailable. "
+             "A backend failure requires reinitialization.")
         .def("is_initialized", &armvo::ArmVo::isInitialized)
         .def("initialize", &runInitialize, py::arg("frame"))
         .def("update", &runUpdate, py::arg("frame"));

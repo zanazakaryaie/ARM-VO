@@ -122,7 +122,8 @@ public:
         prepareOutputFile(trajectoryPath);
 
         armvo::ArmVo VO(config);
-        if (config.loopClosureEnabled)
+        const bool useLoopClosure = config.loopClosureEnabled && armvo::ArmVo::isLoopClosureAvailable();
+        if (useLoopClosure)
         {
             VO.setTrajectoryUpdateCallback([this](const std::vector<armvo::Pose>& poses, std::size_t first) {
                 // The worker can finish before processFrame appends the latest pose.
@@ -147,7 +148,7 @@ public:
             {
                 updatePlotter();
             }
-            if (config.loopClosureEnabled)
+            if (useLoopClosure)
             {
                 applyCorrections(plotTrajectory);
             }

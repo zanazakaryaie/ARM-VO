@@ -1,26 +1,14 @@
-# How to speed up ARM-VO
+# How to speed up ARM-VO?
 
-I'd try these in order, one at a time. Run the same sequence with `--display=false` and compare throughput FPS. If you have ground truth, use `--gt_poses` to see how each change affects accuracy.
+You could use the following tips to make ARM-VO run faster. To try each one, run the same sequence and compare throughput FPS. If you have ground truth, use `--gt_poses` to see how each change affects accuracy.
 
 ## 1. Try FP16
 
-If your hardware supports fast FP16, you can often speed up segmentation with little change in accuracy. Rebuild from the repository root.
-
-```bash
-cmake -S . -B build -DSEG_PRECISION=fp16
-cmake --build build -j"$(nproc)"
-```
+ARM-VO uses fp32 for segmentation by default. If your hardware supports fast FP16, you can often speed up segmentation with little change in accuracy. All you need to do is to rebuild the project by passing ```-DSEG_PRECISION=fp16```.
 
 ## 2. Lower the segmentation resolution
 
-Try 512×256 instead of the default 640×320. You can keep your camera images at full resolution.
-
-```bash
-cmake -S . -B build -DSEG_WIDTH=512 -DSEG_HEIGHT=256
-cmake --build build -j"$(nproc)"
-```
-
-Keep both dimensions divisible by 32. If the model starts missing patches of road, [scale estimation](scale-estimation.md) can suffer.
+If fp16 doesn't provide enough gain, try a lower segmentation resolution (e.g. 512×256 instead of the default 640×320). All you need to do is to rebuild the project by passing ```-DSEG_WIDTH``` and ```-DSEG_HEIGHT```. Note that you have to keep both dimensions divisible by 32. Very small values can cause failures in scale estimation!
 
 ## 3. Turn off loop closure
 
@@ -31,8 +19,8 @@ Loop_Closure:
   enabled: false
 ```
 
-Loop closure runs in the background, so the FPS gain may be small. If you do loop back, ARM-VO won't correct the drift that built up along the way.
+Loop closure runs in the background, so the FPS gain may be small.
 
 ## 4. Track fewer keypoints
 
-Try lowering `num_points` under `Keypoint_Detector` from 500 to 400. You may only save a little time. ARM-VO needs at least 200 tracked points, and some get lost between frames. Set the limit too low and tracking can fail.
+Try lowering `num_points` under `Keypoint_Detector` from 500 to 400. You may only save a little time though. Using values less than 300 will make the pipeline very fragile.

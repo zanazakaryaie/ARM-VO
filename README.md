@@ -64,7 +64,7 @@ Keep the build directory so you can [uninstall ARM-VO](#uninstall) later.
 
 ## Run on KITTI dataset
 
-Download the [color odometry images](https://s3.eu-central-1.amazonaws.com/avg-kitti/data_odometry_color.zip) and pick the matching [configuration](cli/KITTI_configs/rectified). These configs enable loop closure. If you built with `-DENABLE_LOOP_CLOSURE=OFF`, set `enabled: false` under `Loop_Closure` in the YAML file.
+Download the [color odometry images](https://s3.eu-central-1.amazonaws.com/avg-kitti/data_odometry_color.zip) and pick the matching [configuration](cli/KITTI_configs/rectified). These configs enable loop closure. If you built with `-DENABLE_LOOP_CLOSURE=OFF`, ARM-VO ignores that setting.
 
 For sequence 00, run this from the repository root.
 

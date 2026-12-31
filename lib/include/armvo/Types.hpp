@@ -62,6 +62,7 @@ struct ArmVoConfig
     /// Maximum expected vehicle speed in km/h, used to reject impossible scale estimates
     float maxVehicleSpeed = 90;
     /// Enable asynchronous loop closure and pose graph optimization.
+    /// This setting has no effect if loop closure is unavailable.
     bool loopClosureEnabled = false;
 
     /// @brief Loads ARM-VO configuration from a YAML or JSON file

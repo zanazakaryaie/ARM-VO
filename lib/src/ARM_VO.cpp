@@ -6,7 +6,6 @@
 #include <vector>
 
 #include "ARM_VO.hpp"
-#include "ConfigValidation.hpp"
 #if ARMVO_ENABLE_LOOP_CLOSURE
 #include "Backend.hpp"
 #endif
@@ -38,8 +37,8 @@ class ArmVo::Impl
     std::unique_ptr<NonOverlappingGrid> mImageCells;
     std::vector<cv::Point2f> mPreviousKeypoints;
     Pose mCurrentPose;
-    TrajectoryUpdateCallback mCallback;
 #if ARMVO_ENABLE_LOOP_CLOSURE
+    TrajectoryUpdateCallback mCallback;
     std::unique_ptr<Backend> mBackend;
 #endif
     static const uint32_t kMinRequiredKeypoints = 200;
@@ -50,7 +49,6 @@ public:
 
     Impl(const ArmVoConfig& config) : mConfig(config)
     {
-        validateLoopClosure(config);
         if (config.keypointDetector.numberOfImageGridCols == 0 || config.keypointDetector.numberOfImageGridRows == 0)
         {
             throw std::logic_error("number of grid rows or cols cannot be zero");
@@ -66,10 +64,10 @@ public:
         mTemporalScaleFilter = std::make_unique<TemporalScaleFilter>(config.camera.fps, config.maxVehicleSpeed);
     }
 
-    void setTrajectoryUpdateCallback(TrajectoryUpdateCallback callback)
+    void setTrajectoryUpdateCallback([[maybe_unused]] TrajectoryUpdateCallback callback)
     {
-        mCallback = std::move(callback);
 #if ARMVO_ENABLE_LOOP_CLOSURE
+        mCallback = std::move(callback);
         if (mBackend)
         {
             mBackend->setTrajectoryUpdateCallback(mCallback);
@@ -423,14 +421,14 @@ ArmVo::ArmVo(const ArmVoConfig& config)
     mImpl = std::make_shared<Impl>(config);
 }
 
+bool ArmVo::isLoopClosureAvailable() noexcept
+{
+    return ARMVO_ENABLE_LOOP_CLOSURE;
+}
+
 void ArmVo::setTrajectoryUpdateCallback(TrajectoryUpdateCallback callback)
 {
     mImpl->setTrajectoryUpdateCallback(std::move(callback));
-}
-
-void ArmVo::waitForBackend()
-{
-    mImpl->waitForBackend();
 }
 
 Status ArmVo::initialize(const cv::Mat& frame, Pose& pose)
@@ -446,6 +444,11 @@ bool ArmVo::isInitialized() const noexcept
 Status ArmVo::update(const cv::Mat& frame, Pose& pose)
 {
     return mImpl->update(frame, pose);
+}
+
+void ArmVo::waitForBackend()
+{
+    mImpl->waitForBackend();
 }
 
 } // namespace armvo
