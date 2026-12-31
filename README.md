@@ -16,7 +16,7 @@ ARM-VO is an efficient monocular visual odometry library for ground vehicles. Sc
 - Distorted images are supported
 - Keypoint tracking is faster by re-using KLT pyramids
 - Motion estimation is more robust in dynamic environments
-- Optional loop closure corrects drift when you revisit a place
+- Added loop closure detection
 - The API and the implementation are much cleaner
 - Added Python bindings
 - Enabled x86 to simplify development
@@ -25,9 +25,7 @@ ARM-VO is an efficient monocular visual odometry library for ground vehicles. Sc
 
 ## Build and install
 
-You'll need a C++17 compiler and CMake 3.20 or newer. ARM-VO uses OpenCV 4.5+ and either ncnn or TensorRT 8.6.x. Only loop closure needs GTSAM 4.3+.
-
-CMake looks for installed libraries first. It can download and build OpenCV, ncnn and GTSAM if needed. On Ubuntu, start with the build dependencies.
+ARM-VO requires C++17, CMake 3.20+, OpenCV 4.5.0+, GTSAM 4.3+ (only if loop closure is requested), and either ncnn or TensorRT 8.6.x (TensorRT is preferred if available). Note that you don't need to install all of the mentioned dependencies. ARM-VO will first check your system to find most of them. If not found, it'll start to fetch and build them (needs network obviously). So, all you need to do is to install build dependencies:
 
 ```bash
 sudo apt install build-essential git cmake pkg-config libprotobuf-dev protobuf-compiler
@@ -52,21 +50,19 @@ Keep the build directory so you can [uninstall ARM-VO](#uninstall) later.
 
 | Option | Default | Purpose | Extra dependencies |
 |---|---|---|---|
-| `ENABLE_LOOP_CLOSURE` | `ON` | Build loop closure support. Set to `OFF` to skip GTSAM entirely. | GTSAM 4.3+ when enabled |
-| `INFERENCE_BACKEND` | `AUTO` | Choose `NCNN` or `TENSORRT`. `AUTO` prefers TensorRT when available. | `TENSORRT` requires an installed TensorRT 8.6.x with `trtexec`, the CUDA toolkit and a compatible GPU at build time. |
-| `SEG_WIDTH` | `640` | Segmentation input width in pixels, a positive multiple of 32 | None |
+| `INFERENCE_BACKEND` | `AUTO` | Explicit selection for inference backend; You can set it to `NCNN` or `TENSORRT` or `AUTO` (prefers TensorRT over Ncnn when available) | `TENSORRT` requires an installed TensorRT 8.6.x with `trtexec`, the CUDA toolkit and a compatible GPU at build time. |
+| `SEG_WIDTH` | `640` | [Segmentation](docs/segmentation.md) input width in pixels, a positive multiple of 32 | None |
 | `SEG_HEIGHT` | `320` | Segmentation input height in pixels, a positive multiple of 32 | None |
 | `SEG_PRECISION` | `fp32` | Segmentation model precision, either `fp32` or `fp16` | None |
+| `ENABLE_LOOP_CLOSURE` | `ON` | Enable or disable loop closure detection feature | GTSAM 4.3+ when enabled - automatically detected if available, otherwise fetched and built by CMake. |
 | `BUILD_TOOLS` | `ON` | Visualization, evaluation, and model conversion utilities | None |
 | `BUILD_CLI` | `ON` | Command-line tools; requires `BUILD_TOOLS=ON` | None |
 | `BUILD_PYTHON_BINDINGS` | `OFF` | Python API | `python3 -m pip install pybind11 numpy` |
-| `BUILD_TESTS` | `OFF` | Unit tests | Catch2 v2.13.10: automatically detected if available, otherwise fetched and built by CMake. |
+| `BUILD_TESTS` | `OFF` | Unit tests | Catch2 v2.13.10 - automatically detected if available, otherwise fetched and built by CMake. |
 
 ## Run on KITTI dataset
 
-Download the [color odometry images](https://s3.eu-central-1.amazonaws.com/avg-kitti/data_odometry_color.zip) and pick the matching [configuration](cli/KITTI_configs/rectified). These configs enable loop closure. If you built with `-DENABLE_LOOP_CLOSURE=OFF`, ARM-VO ignores that setting.
-
-For sequence 00, run this from the repository root.
+Download the [color odometry images](https://s3.eu-central-1.amazonaws.com/avg-kitti/data_odometry_color.zip). From the ARM-VO repository root, run with the matching [configuration](cli/KITTI_configs/rectified):
 
 ```bash
 ./build/cli/run_armvo --image_folder=/path/to/sequences/00/image_2 --config=cli/KITTI_configs/rectified/Seq00-02.yaml
@@ -74,7 +70,7 @@ For sequence 00, run this from the repository root.
 
 To evaluate accuracy, download the [ground-truth poses](https://s3.eu-central-1.amazonaws.com/avg-kitti/data_odometry_poses.zip) and add `--gt_poses=path/to/poses/00.txt` to the above command.
 
-The CLI reports FPS and, if you provide ground truth, accuracy. See `--help` for more options or [try these tips to improve FPS](docs/boost-armvo.md).
+The CLI reports FPS stats and accuracy (when ground truth is provided); see `--help` for additional options.
 
 ## Using ARM-VO in your project
 
@@ -101,8 +97,9 @@ sudo ldconfig
 - Large rotations without translation can lose tracking.
 
 ## Notes
-- ARM-VO uses [semantic segmentation](docs/segmentation.md) to estimate scale and favor keypoints on stationary objects.
-- If FPS drops on a single-board computer like a Raspberry Pi, check the power supply and CPU temperature.
+If you're getting low FPS on a single-board computer (e.g. a Raspberry Pi):
+  - Check your power adapter and make sure the processor isn't overheating.
+  - Try [these tips](docs/boost-armvo.md)
 
 ## For Developers
 #### Repository Layout
