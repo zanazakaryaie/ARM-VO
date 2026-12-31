@@ -133,7 +133,10 @@ class TestBindings(unittest.TestCase):
         registered = weakref.ref(on_update)
         vo.set_trajectory_update_callback(on_update)
         del on_update
-        self.assertIsNotNone(registered())
+        if armvo.ArmVo.is_loop_closure_available():
+            self.assertIsNotNone(registered())
+        else:
+            self.assertIsNone(registered())
         frame = np.random.default_rng(4).integers(0, 256, (480, 640), dtype=np.uint8)
         status, _ = vo.initialize(frame)
         self.assertEqual(status, armvo.Status.SUCCESS)

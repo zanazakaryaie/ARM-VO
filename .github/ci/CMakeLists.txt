@@ -7,6 +7,7 @@ include(GNUInstallDirs)
 
 set(BUILD_TESTS ON)
 set(BUILD_TOOLS ON)
+set(ENABLE_LOOP_CLOSURE ON)
 set(INFERENCE_BACKEND NCNN)
 add_subdirectory("${ARMVO_SOURCE_DIR}/3rd-party" 3rd-party)
 

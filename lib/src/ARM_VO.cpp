@@ -6,7 +6,9 @@
 #include <vector>
 
 #include "ARM_VO.hpp"
+#if ARMVO_ENABLE_LOOP_CLOSURE
 #include "Backend.hpp"
+#endif
 #include "KeypointDetector.hpp"
 #include "KeypointTracker.hpp"
 #include "Geometry.hpp"
@@ -35,8 +37,10 @@ class ArmVo::Impl
     std::unique_ptr<NonOverlappingGrid> mImageCells;
     std::vector<cv::Point2f> mPreviousKeypoints;
     Pose mCurrentPose;
+#if ARMVO_ENABLE_LOOP_CLOSURE
     TrajectoryUpdateCallback mCallback;
     std::unique_ptr<Backend> mBackend;
+#endif
     static const uint32_t kMinRequiredKeypoints = 200;
 
 public:
@@ -60,17 +64,20 @@ public:
         mTemporalScaleFilter = std::make_unique<TemporalScaleFilter>(config.camera.fps, config.maxVehicleSpeed);
     }
 
-    void setTrajectoryUpdateCallback(TrajectoryUpdateCallback callback)
+    void setTrajectoryUpdateCallback([[maybe_unused]] TrajectoryUpdateCallback callback)
     {
+#if ARMVO_ENABLE_LOOP_CLOSURE
         mCallback = std::move(callback);
         if (mBackend)
         {
             mBackend->setTrajectoryUpdateCallback(mCallback);
         }
+#endif
     }
 
     void waitForBackend()
     {
+#if ARMVO_ENABLE_LOOP_CLOSURE
         if (!mBackend)
         {
             return;
@@ -85,8 +92,10 @@ public:
             mBackend.reset();
             throw;
         }
+#endif
     }
 
+#if ARMVO_ENABLE_LOOP_CLOSURE
     Pose submit(std::optional<BackendFrame> frame)
     {
         try
@@ -100,10 +109,11 @@ public:
             throw;
         }
     }
+#endif
 
     cv::Mat segment(const cv::Mat& frame, cv::Mat& descriptor)
     {
-        if (mConfig.loopClosureEnabled)
+        if (ARMVO_ENABLE_LOOP_CLOSURE && mConfig.loopClosureEnabled)
         {
             return mSemanticSegmentor->segment(frame, mConfig.camera.pixelFormat, descriptor);
         }
@@ -121,8 +131,10 @@ public:
 
     Status initialize(const cv::Mat& frame, Pose& pose)
     {
+#if ARMVO_ENABLE_LOOP_CLOSURE
         waitForBackend();
         mBackend.reset();
+#endif
         this->isInitialized = false; // so that update won't work if re-initializing fails
 
         if (!isFrameValid(frame))
@@ -159,6 +171,7 @@ public:
 
         mCurrentPose.rotation = cv::Matx33f::eye();
         mCurrentPose.translation = cv::Matx31f::zeros();
+#if ARMVO_ENABLE_LOOP_CLOSURE
         if (mConfig.loopClosureEnabled)
         {
             mBackend = std::make_unique<Backend>(mConfig.camera);
@@ -172,6 +185,7 @@ public:
             }
             submit(std::move(observation));
         }
+#endif
         pose = mCurrentPose;
 
         this->isInitialized = true;
@@ -235,10 +249,12 @@ public:
         if (hCost < fCost)
         {
             // Very small translation. We output the last estimated pose
+#if ARMVO_ENABLE_LOOP_CLOSURE
             if (mBackend)
             {
                 mCurrentPose = submit(std::nullopt);
             }
+#endif
             pose = mCurrentPose;
             return Status::FRAME_SKIPPED;
         }
@@ -288,6 +304,7 @@ public:
         const auto translation = -rotation * estimatedMotion.translation;
         const cv::Mat staticMask = mSemanticSegmentor->getStaticMask(segmentationMap);
         auto nextKeypoints = mKeypointSampler->run(keypoints, *mImageCells, staticMask, mConfig.keypointDetector.maxNumberOfPoints);
+#if ARMVO_ENABLE_LOOP_CLOSURE
         if (mBackend)
         {
             BackendFrame observation;
@@ -306,6 +323,7 @@ public:
             mCurrentPose = submit(std::move(observation));
         }
         else
+#endif
         {
             mCurrentPose.translation += scaleFactor.value() * (mCurrentPose.rotation * translation);
             mCurrentPose.rotation = mCurrentPose.rotation * rotation;
@@ -347,6 +365,7 @@ public:
         }
     }
 
+#if ARMVO_ENABLE_LOOP_CLOSURE
     std::vector<LoopTrack> loopTracks(const std::vector<cv::Point2f>& current, const cv::Mat& mask,
                                       const cv::Mat& refinedMask, const cv::Mat& staticMask) const
     {
@@ -375,6 +394,7 @@ public:
         // Gray input aliases the caller's camera buffer. Converted images already own their pixels.
         return mConfig.camera.pixelFormat == PixelFormat::Gray ? gray.clone() : gray;
     }
+#endif
 
     cv::Mat convertToGray(const cv::Mat& frame) const
     {
@@ -401,14 +421,14 @@ ArmVo::ArmVo(const ArmVoConfig& config)
     mImpl = std::make_shared<Impl>(config);
 }
 
+bool ArmVo::isLoopClosureAvailable() noexcept
+{
+    return ARMVO_ENABLE_LOOP_CLOSURE;
+}
+
 void ArmVo::setTrajectoryUpdateCallback(TrajectoryUpdateCallback callback)
 {
     mImpl->setTrajectoryUpdateCallback(std::move(callback));
-}
-
-void ArmVo::waitForBackend()
-{
-    mImpl->waitForBackend();
 }
 
 Status ArmVo::initialize(const cv::Mat& frame, Pose& pose)
@@ -424,6 +444,11 @@ bool ArmVo::isInitialized() const noexcept
 Status ArmVo::update(const cv::Mat& frame, Pose& pose)
 {
     return mImpl->update(frame, pose);
+}
+
+void ArmVo::waitForBackend()
+{
+    mImpl->waitForBackend();
 }
 
 } // namespace armvo

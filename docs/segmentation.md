@@ -1,5 +1,5 @@
-## 1- Why ARM-VO requires semantic segmentation?
-ARM-VO benefits from semantic segmentation of the scene in 2 ways:
+## 1- Why does ARM-VO need semantic segmentation?
+ARM-VO benefits from the segmentation network in 3 ways:
 
 ### 1.1 Scale Estimation
 
@@ -14,21 +14,10 @@ Estimating the ground plane is the real challenge here. ARM-VO 1 used some heuri
 See [scale estimation](scale-estimation.md) for further details.
 
 ### 1.2 Dynamic Scenes
-It's obvious that dynamic scenes can fool the motion estimation algorithm. Even RANSAC can fail if more than half of the keypoints belong to moving objects. ARM-VO uses the segmentation map to favor static keypoints over possibly-dynamic points. Any keypoint detected on road, sidewalks, walls, buildings, etc are considered static. Keypoints detected on cars, bikes, pedestrians, etc are considered possibly-dynamic.
+Moving objects can fool the motion estimation algorithm. Even RANSAC can fail if more than half of the keypoints belong to moving objects. ARM-VO uses the segmentation map to favor static keypoints over possibly-dynamic points. Any keypoint detected on road, sidewalks, walls, buildings, etc are considered static. Keypoints detected on cars, bikes, pedestrians, etc are considered possibly-dynamic.
+
+### 1.3 Loop Closure Detection
+Although a segmentation mask itself isn't particularly useful for loop detection, intermediate layers of the DNN provide feature maps that can be used to measure similarity between frames.
 
 ## 2- What Segmentation algorithm is used?
-ARM-VO uses BisenetV2 which is a popular model known for its runtime efficiency. Fortunately, I could find pre-trained weights on cityscapes dataset [link](https://github.com/CoinCheung/BiSeNet) and results on KITTI are good-enough. Note that Homography and Fundamental matrix estimations are robust to a level of outliers thanks to using RANSAC. A rough segmentation map is enough to select road or terrain keypoints for scale estimation and favor static keypoints for motion estimation. I went a step further and downscaled the model from 512x1024 to 320x640 which reduced the runtime significantly while still producing good-enough results.
-
-## 3- How do I change the segmentation resolution?
-
-Both backends default to 640×320 pixels and FP32. A higher resolution can improve segmentation accuracy at the cost of inference time. BiSeNetV2 requires the width and height to each be a positive multiple of 32.
-
-For example, to build for 832×416 pixels with FP16 enabled, run these commands from the repository root.
-
-```bash
-mkdir -p build && cd build
-cmake -DSEG_WIDTH=832 -DSEG_HEIGHT=416 -DSEG_PRECISION=fp16 ..
-make -j$(nproc)
-```
-
-To change the settings later, rerun `cmake` and `make` in the same build directory. Use `fp32` or `fp16` for precision. FP16 enables half precision where the hardware supports it. The output mask matches the original camera frame size at either precision.
+ARM-VO uses BiSeNetV2 which is a popular model known for its runtime efficiency. Fortunately, I could find pre-trained weights on Cityscapes dataset ([link](https://github.com/CoinCheung/BiSeNet)) and results on KITTI are good enough.

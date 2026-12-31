@@ -10,21 +10,22 @@ elseif(ARCH MATCHES "^(x86_64|amd64|i[3-6]86)")
     set(ARMVO_ARCH_DEFINITION x86)
 endif()
 
-
-file(GLOB LIB_SOURCES
-    CONFIGURE_DEPENDS # re-run CMake if the file list changes
-    "src/*.cpp"
-    "src/*.hpp")
-
-if(ARMVO_USE_TENSORRT)
-    list(FILTER LIB_SOURCES EXCLUDE REGEX ".*/SemanticSegmentorNcnn\\.(cpp|hpp)$")
-else()
-    list(FILTER LIB_SOURCES EXCLUDE REGEX ".*/SemanticSegmentorTensorRT\\.(cpp|hpp)$")
-endif()
+add_compile_definitions(ARMVO_ENABLE_LOOP_CLOSURE=$<BOOL:${ENABLE_LOOP_CLOSURE}>)
 
 find_package(Threads REQUIRED)
-add_library(ArmVO SHARED)
-target_sources(ArmVO PRIVATE ${LIB_SOURCES})
+add_library(ArmVO SHARED
+    src/ARM_VO.cpp
+    src/Geometry.cpp
+    src/KeypointDetector.cpp
+    src/KeypointSampler.cpp
+    src/KeypointTracker.cpp
+    src/RoadPlaneScaleEstimator.cpp
+    src/Sampson.cpp
+    src/ScaleFusion.cpp
+    src/SemanticSegmentorFactory.cpp
+    src/TemporalScaleFilter.cpp
+    src/Types.cpp
+)
 target_include_directories(ArmVO
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -41,7 +42,6 @@ target_link_libraries(ArmVO
         opencv_core
     PRIVATE
         Threads::Threads
-        gtsam
         opencv_imgproc
         opencv_video
         opencv_features2d
@@ -49,10 +49,23 @@ target_link_libraries(ArmVO
         dl
 )
 
+if(ENABLE_LOOP_CLOSURE)
+    target_sources(ArmVO PRIVATE
+        src/Backend.cpp
+        src/BriefDescriptor.cpp
+        src/LoopDetector.cpp
+        src/LoopPoseEstimator.cpp
+        src/PoseGraphOptimizer.cpp
+    )
+    target_link_libraries(ArmVO PRIVATE gtsam)
+endif()
+
 if(ARMVO_USE_TENSORRT)
+    target_sources(ArmVO PRIVATE src/SemanticSegmentorTensorRT.cpp)
     target_compile_definitions(ArmVO PRIVATE ARMVO_USE_TENSORRT)
     target_link_libraries(ArmVO PRIVATE TensorRT::nvinfer TensorRT::nvinfer_plugin CUDA::cudart)
 else()
+    target_sources(ArmVO PRIVATE src/SemanticSegmentorNcnn.cpp)
     target_compile_definitions(ArmVO PRIVATE ARMVO_USE_NCNN)
     target_link_libraries(ArmVO PRIVATE ncnn)
 endif()

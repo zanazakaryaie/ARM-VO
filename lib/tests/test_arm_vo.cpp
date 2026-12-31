@@ -1,5 +1,7 @@
 #include <catch2/catch.hpp>
 
+#include <memory>
+
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
@@ -118,12 +120,22 @@ TEST_CASE("ArmVo initializes pose from a valid textured frame")
     CHECK_FALSE(vo.isInitialized());
 }
 
-TEST_CASE("ArmVo loop closure is optional and starts a fresh sequence on initialization")
+TEST_CASE("ArmVo reports loop closure availability for this build")
+{
+    CHECK(armvo::ArmVo::isLoopClosureAvailable() == static_cast<bool>(ARMVO_ENABLE_LOOP_CLOSURE));
+}
+
+TEST_CASE("ArmVo respects loop closure support for manually created configs")
 {
     auto config = makeConfig();
     REQUIRE_FALSE(config.loopClosureEnabled);
     config.loopClosureEnabled = true;
     armvo::ArmVo vo(config);
+    auto updates = std::make_shared<int>(0);
+    vo.setTrajectoryUpdateCallback([updates](const auto&, std::size_t) { ++*updates; });
+    const bool callbackRetained = updates.use_count() > 1;
+    CHECK(callbackRetained == armvo::ArmVo::isLoopClosureAvailable());
+
     armvo::Pose pose;
     vo.waitForBackend();
     const auto frame = makeHighTextureGrayFrame();
