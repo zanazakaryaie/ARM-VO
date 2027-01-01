@@ -77,17 +77,13 @@ private:
     std::vector<cv::Point2f> getRoadPoints(const ScaleEstimationInput& frame)
     {
         cv::Mat roadMask = frame.segmentationMap == ROAD_LABEL;
-        std::vector<cv::Point2f> rawRoadPoints = mKeypointSampler.run(frame.keypoints, roadMask, NUM_ROAD_POINTS_TO_USE);
-        if (rawRoadPoints.size() < 10)
+        std::vector<cv::Point2f> roadPoints = mKeypointSampler.run(frame.keypoints, roadMask, NUM_ROAD_POINTS_TO_USE);
+        if (roadPoints.size() < 10)
         {
             roadMask |= frame.segmentationMap == TERRAIN_LABEL;
-            rawRoadPoints = mKeypointSampler.run(frame.keypoints, roadMask, NUM_ROAD_POINTS_TO_USE);
+            roadPoints = mKeypointSampler.run(frame.keypoints, roadMask, NUM_ROAD_POINTS_TO_USE);
         }
-        if (mCamConfig.distortions.has_value())
-        {
-            return undistortPoints(rawRoadPoints, mCamConfig.intrinsics, mCamConfig.distortions.value());
-        }
-        return rawRoadPoints;
+        return roadPoints;
     }
 
     std::optional<ScaleMeasurement> estimateForward(const cv::Matx33f& rotation, const cv::Matx31f& translation)
@@ -118,8 +114,8 @@ private:
         }
     }
 
-    std::optional<ScaleMeasurement> estimateScale(const std::vector<cv::Point2f>& prevRoadPoints,
-                                       const std::vector<cv::Point2f>& currRoadPoints,
+    std::optional<ScaleMeasurement> estimateScale(std::vector<cv::Point2f> prevRoadPoints,
+                                       std::vector<cv::Point2f> currRoadPoints,
                                        const cv::Matx33f& rotation,
                                        const cv::Matx31f& translation) const
     {
@@ -128,6 +124,11 @@ private:
         std::vector<uchar> mask;
         try
         {
+            if (mCamConfig.distortions.has_value())
+            {
+                prevRoadPoints = undistortPoints(prevRoadPoints, mCamConfig.intrinsics, mCamConfig.distortions.value());
+                currRoadPoints = undistortPoints(currRoadPoints, mCamConfig.intrinsics, mCamConfig.distortions.value());
+            }
             Homography = estimateHomographyMatrixWithInliers(prevRoadPoints, currRoadPoints, mask, accurateHomo);
         }
         catch (...)

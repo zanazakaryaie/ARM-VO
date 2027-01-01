@@ -55,7 +55,7 @@ catch_discover_tests(test_geometry)
 
 add_executable(test_road_plane_scale_estimator test_road_plane_scale_estimator.cpp)
 target_include_directories(test_road_plane_scale_estimator PRIVATE ${ARMVO_PRIVATE_TEST_INCLUDE_DIR})
-target_link_libraries(test_road_plane_scale_estimator PRIVATE Catch2::Catch2WithMain ArmVO opencv_imgproc)
+target_link_libraries(test_road_plane_scale_estimator PRIVATE Catch2::Catch2WithMain ArmVO opencv_calib3d opencv_imgproc)
 catch_discover_tests(test_road_plane_scale_estimator)
 
 add_executable(test_scale_fusion test_scale_fusion.cpp)

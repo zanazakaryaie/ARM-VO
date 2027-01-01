@@ -1,5 +1,6 @@
 #include <catch2/catch.hpp>
 
+#include <opencv2/calib3d.hpp>
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
@@ -286,6 +287,49 @@ TEST_CASE("RoadPlaneScaleEstimator recovers forward motion with projectively nor
         CHECK(measurement.value == Approx(expectedScale).margin(0.03f));
         CHECK(std::isfinite(measurement.weight));
         CHECK(measurement.weight > 0);
+    }
+}
+
+TEST_CASE("RoadPlaneScaleEstimator recovers scale and weights from distorted road images")
+{
+    auto camera = makeCameraConfig();
+    camera.intrinsics = {450, 0, 320, 0, 450, 240, 0, 0, 1};
+    camera.distortions = (cv::Mat_<double>(1, 5) << -0.37, 0.19, 0.001, 0.001, -0.06);
+    constexpr float expectedScale = 0.4f;
+    const cv::Vec3f translation(0, 0, -1);
+
+    // Keep the same angular coverage at each depth so distortion is visible even on distant rows.
+    std::vector<cv::Point3f> road;
+    for (float depth : {4.f, 5.f, 7.f, 11.f})
+    {
+        for (int column = -4; column <= 4; ++column)
+        {
+            road.emplace_back(column * 0.16f * depth, camera.height, depth);
+        }
+    }
+    std::vector<cv::Point2f> previousPoints, currentPoints;
+    cv::projectPoints(road, cv::Vec3f::zeros(), cv::Vec3f::zeros(),
+                      camera.intrinsics, *camera.distortions, previousPoints);
+    cv::projectPoints(road, cv::Vec3f::zeros(), expectedScale * translation,
+                      camera.intrinsics, *camera.distortions, currentPoints);
+
+    const cv::Size imageSize(640, 480);
+    const cv::Mat roadMask(imageSize, CV_8UC1, cv::Scalar(0));
+    auto tracker = makeKeypointTracker();
+    tracker->setPreviousFrame(renderRoadTexture(imageSize, previousPoints));
+    tracker->setCurrentFrame(renderRoadTexture(imageSize, currentPoints));
+    armvo::RoadPlaneScaleEstimator estimator(camera, *tracker);
+    estimator.initialize({makeKeypoints(previousPoints), roadMask});
+    estimator.setCurrentFrameData({makeKeypoints(currentPoints), roadMask});
+
+    const auto measurements = estimator.estimate(cv::Matx33f::eye(), translation);
+    REQUIRE(measurements.size() == 2);
+    for (const auto& measurement : measurements)
+    {
+        CHECK(measurement.value == Approx(expectedScale).margin(0.03f));
+        // Even with markers rounded to whole pixels, the RMS Sampson error should be below one pixel.
+        CHECK(std::isfinite(measurement.weight));
+        CHECK(measurement.weight > 1.0f);
     }
 }
 
